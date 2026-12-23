@@ -159,6 +159,13 @@ export interface Translations {
   settingsOpen: string;
   settingsTitle: string;
   settingsSubtitle: string;
+  voicePersonaLabel: string;
+  orbitTitle: string;
+  orbitStyle: string;
+  orbitDesc: string;
+  emberTitle: string;
+  emberStyle: string;
+  emberDesc: string;
   voiceLangLabel: string;
   voiceSelectLabel: string;
   voiceAutoOption: string;
@@ -166,7 +173,9 @@ export interface Translations {
   voiceUnavailableHint: string;
   volumeLabel: string;
   testSound: string;
+  testSoundLoading: string;
   testSoundStop: string;
+  fallbackNotice: string;
 }
 
 const RU: Translations = {
@@ -251,15 +260,24 @@ const RU: Translations = {
 
   settingsOpen: 'Настройки',
   settingsTitle: 'Настройки Lumix',
-  settingsSubtitle: 'Язык общения, голос и громкость озвучки',
-  voiceLangLabel: 'Язык озвучки и диалога',
-  voiceSelectLabel: 'Голос браузера',
-  voiceAutoOption: 'Автоматический выбор',
+  settingsSubtitle: 'Выберите живой голос, язык и громкость',
+  voicePersonaLabel: 'Голос Lumix',
+  orbitTitle: 'Orbit',
+  orbitStyle: 'Стиль Gemini',
+  orbitDesc: 'Спокойный, чистый и естественный собеседник',
+  emberTitle: 'Ember',
+  emberStyle: 'Стиль ChatGPT',
+  emberDesc: 'Энергичный, выразительный и тёплый живой голос',
+  voiceLangLabel: 'Язык речи и диалога',
+  voiceSelectLabel: 'Резервный голос браузера',
+  voiceAutoOption: 'Автоматический подбор',
   voiceSingleHint: 'Доступен стандартный голос системы для этого языка.',
-  voiceUnavailableHint: 'В браузере нет отдельного голосового пакета — будет использован системный голос.',
+  voiceUnavailableHint: 'В браузере нет отдельного голоса — при недоступности сервера сработает системный.',
   volumeLabel: 'Громкость голоса',
-  testSound: 'Проверить звук',
+  testSound: 'Прослушать голос',
+  testSoundLoading: 'Генерация...',
   testSoundStop: 'Остановить',
+  fallbackNotice: 'Серверная озвучка недоступна — использован локальный голос.',
 };
 
 const KZ: Translations = {
@@ -344,15 +362,24 @@ const KZ: Translations = {
 
   settingsOpen: 'Баптаулар',
   settingsTitle: 'Lumix баптаулары',
-  settingsSubtitle: 'Сұхбат тілі, дауыс және дыбыс деңгейі',
-  voiceLangLabel: 'Дауыс пен сұхбат тілі',
-  voiceSelectLabel: 'Браузер дауысы',
+  settingsSubtitle: 'Тірі дауысты, тілді және дыбыс деңгейін таңдаңыз',
+  voicePersonaLabel: 'Lumix дауысы',
+  orbitTitle: 'Orbit',
+  orbitStyle: 'Gemini стилі',
+  orbitDesc: 'Сабырлы, таза әрі табиғи сұхбаттас',
+  emberTitle: 'Ember',
+  emberStyle: 'ChatGPT стилі',
+  emberDesc: 'Жігерлі, әсерлі әрі жылы тірі дауыс',
+  voiceLangLabel: 'Сөйлеу және сұхбат тілі',
+  voiceSelectLabel: 'Браузердің қосалқы дауысы',
   voiceAutoOption: 'Автоматты таңдау',
   voiceSingleHint: 'Бұл тіл үшін жүйенің стандартты дауысы қолжетімді.',
   voiceUnavailableHint: 'Браузерде бөлек дауыс пакеті жоқ — жүйелік дауыс қолданылады.',
   volumeLabel: 'Дауыс деңгейі',
-  testSound: 'Дыбысты тексеру',
+  testSound: 'Дауысты тыңдау',
+  testSoundLoading: 'Дайындалуда...',
   testSoundStop: 'Тоқтату',
+  fallbackNotice: 'Серверлік дыбыстау қолжетімсіз — жергілікті дауыс қолданылды.',
 };
 
 export const I18N: Record<Lang, Translations> = { ru: RU, kz: KZ };

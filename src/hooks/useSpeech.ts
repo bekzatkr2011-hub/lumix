@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { VoiceLangCode, VoiceSettings } from '../types';
+import type { VoiceLangCode, VoicePersona, VoiceSettings } from '../types';
 
 export interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -123,6 +123,16 @@ function pickBestVoice(
   return null;
 }
 
+function base64ToBlobUrl(base64: string, mimeType: string): string {
+  const binary = window.atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
+  return URL.createObjectURL(blob);
+}
+
 export function useAvailableVoices(): SpeechSynthesisVoice[] {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
 
@@ -143,22 +153,59 @@ export function useAvailableVoices(): SpeechSynthesisVoice[] {
 }
 
 export interface SpeakOptions {
+  voice?: VoicePersona;
   voiceLang: VoiceLangCode;
   voiceURI?: string;
   volume?: number;
 }
 
+export interface SpeakResult {
+  source: 'gemini' | 'fallback' | 'cancelled';
+}
+
 export function useSpeechSynthesis() {
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isLoadingAudio, setIsLoadingAudio] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const mountedRef = useRef(true);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
 
-  const isSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  const isLocalSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+  const cleanupAudio = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+        audioRef.current.src = '';
+      } catch {
+        // Ignore media teardown errors
+      }
+      audioRef.current = null;
+    }
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
-    if (!isSupported) return;
+    if (!isLocalSupported) {
+      return () => {
+        mountedRef.current = false;
+        cleanupAudio();
+      };
+    }
 
     const loadVoices = () => {
       voicesRef.current = window.speechSynthesis.getVoices();
@@ -170,39 +217,51 @@ export function useSpeechSynthesis() {
       mountedRef.current = false;
       window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
       window.speechSynthesis.cancel();
+      cleanupAudio();
     };
-  }, [isSupported]);
+  }, [cleanupAudio, isLocalSupported]);
 
   const stop = useCallback(() => {
-    if (!isSupported) return;
-    window.speechSynthesis.cancel();
+    requestSeqRef.current += 1;
+    cleanupAudio();
+    if (isLocalSupported) {
+      window.speechSynthesis.cancel();
+    }
     if (mountedRef.current) {
+      setIsLoadingAudio(false);
       setIsSpeaking(false);
       setSpeakingId(null);
     }
-  }, [isSupported]);
+  }, [cleanupAudio, isLocalSupported]);
 
-  const speak = useCallback(
-    (text: string, options: VoiceSettings | SpeakOptions, id?: string): Promise<void> => {
+  const speakWithLocalFallback = useCallback(
+    (
+      cleanedText: string,
+      options: VoiceSettings | SpeakOptions,
+      clampedVolume: number,
+      seq: number,
+      id?: string
+    ): Promise<SpeakResult> => {
       return new Promise((resolve) => {
-        if (!isSupported || !text.trim()) {
-          resolve();
+        if (!isLocalSupported || seq !== requestSeqRef.current) {
+          resolve({ source: 'cancelled' });
           return;
         }
 
-        const clampedVolume =
-          typeof options.volume === 'number' && Number.isFinite(options.volume)
-            ? Math.max(0, Math.min(1, options.volume))
-            : 1;
-
-        // If volume is muted to 0%, still honor mute cleanly without forcing audio
+        const voicePersona: VoicePersona = options.voice === 'ember' ? 'ember' : 'orbit';
         window.speechSynthesis.cancel();
-        const cleaned = text.replace(/[*_`#>]/g, '').trim();
-        const utterance = new SpeechSynthesisUtterance(cleaned);
+
+        const utterance = new SpeechSynthesisUtterance(cleanedText);
         utterance.lang = options.voiceLang;
-        utterance.rate = 1.02;
-        utterance.pitch = 1.0;
         utterance.volume = clampedVolume;
+        // Distinct timbre approximation for Orbit (calm/clean) vs Ember (warm/energetic)
+        if (voicePersona === 'ember') {
+          utterance.rate = 1.07;
+          utterance.pitch = 1.06;
+        } else {
+          utterance.rate = 0.99;
+          utterance.pitch = 0.96;
+        }
 
         const chosen = pickBestVoice(voicesRef.current, options.voiceLang, options.voiceURI);
         if (chosen) {
@@ -210,41 +269,154 @@ export function useSpeechSynthesis() {
         }
 
         let settled = false;
-        const finish = () => {
+        const finish = (source: SpeakResult['source']) => {
           if (settled) return;
           settled = true;
-          if (mountedRef.current) {
+          if (mountedRef.current && seq === requestSeqRef.current) {
             setIsSpeaking(false);
             setSpeakingId(null);
           }
-          resolve();
+          resolve({ source });
         };
 
         utterance.onstart = () => {
-          if (mountedRef.current) {
+          if (mountedRef.current && seq === requestSeqRef.current) {
             setIsSpeaking(true);
             setSpeakingId(id ?? null);
           }
         };
-        utterance.onend = finish;
-        utterance.onerror = finish;
+        utterance.onend = () => finish('fallback');
+        utterance.onerror = () => finish('fallback');
 
         try {
           window.speechSynthesis.speak(utterance);
-          // Safety fallback in case a mobile browser skips onend
-          const approxMs = Math.max(4000, Math.min(28000, cleaned.length * 140));
+          const approxMs = Math.max(4000, Math.min(28000, cleanedText.length * 140));
           window.setTimeout(() => {
             if (!window.speechSynthesis.speaking && !settled) {
-              finish();
+              finish('fallback');
             }
           }, approxMs);
         } catch {
-          finish();
+          finish('fallback');
         }
       });
     },
-    [isSupported]
+    [isLocalSupported]
   );
 
-  return { isSupported, isSpeaking, speakingId, speak, stop };
+  const speak = useCallback(
+    async (text: string, options: VoiceSettings | SpeakOptions, id?: string): Promise<SpeakResult> => {
+      const cleaned = text.replace(/[*_`#>]/g, '').trim();
+      if (!cleaned) {
+        return { source: 'cancelled' };
+      }
+
+      const seq = requestSeqRef.current + 1;
+      requestSeqRef.current = seq;
+      cleanupAudio();
+      if (isLocalSupported) {
+        window.speechSynthesis.cancel();
+      }
+
+      const clampedVolume =
+        typeof options.volume === 'number' && Number.isFinite(options.volume)
+          ? Math.max(0, Math.min(1, options.volume))
+          : 0.9;
+
+      const voicePersona: VoicePersona = options.voice === 'ember' ? 'ember' : 'orbit';
+
+      if (mountedRef.current) {
+        setIsLoadingAudio(true);
+        setSpeakingId(id ?? null);
+      }
+
+      // 1. Try server-side live Gemini TTS (/api/tts)
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: cleaned,
+            voice: voicePersona,
+            lang: options.voiceLang,
+          }),
+          signal: controller.signal,
+        });
+
+        if (seq !== requestSeqRef.current) {
+          return { source: 'cancelled' };
+        }
+
+        if (res.ok) {
+          const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
+          if (data.audioBase64) {
+            const url = base64ToBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
+            objectUrlRef.current = url;
+            const audio = new Audio(url);
+            audio.volume = clampedVolume;
+            audioRef.current = audio;
+
+            if (mountedRef.current) {
+              setIsLoadingAudio(false);
+              setIsSpeaking(true);
+              setSpeakingId(id ?? null);
+            }
+
+            return await new Promise<SpeakResult>((resolve) => {
+              let done = false;
+              const finish = (src: SpeakResult['source']) => {
+                if (done) return;
+                done = true;
+                if (seq === requestSeqRef.current) {
+                  cleanupAudio();
+                  if (mountedRef.current) {
+                    setIsSpeaking(false);
+                    setSpeakingId(null);
+                  }
+                }
+                resolve({ source: src });
+              };
+
+              audio.onended = () => finish('gemini');
+              audio.onerror = () => finish('fallback');
+              audio.play().catch(() => {
+                // Autoplay blocked or decoding error -> gracefully fallback
+                cleanupAudio();
+                if (mountedRef.current && seq === requestSeqRef.current) {
+                  setIsLoadingAudio(false);
+                  setIsSpeaking(false);
+                }
+                void speakWithLocalFallback(cleaned, options, clampedVolume, seq, id).then(resolve);
+              });
+            });
+          }
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return { source: 'cancelled' };
+        }
+        // Soft fallback below
+      } finally {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+        }
+        if (mountedRef.current && seq === requestSeqRef.current) {
+          setIsLoadingAudio(false);
+        }
+      }
+
+      if (seq !== requestSeqRef.current) {
+        return { source: 'cancelled' };
+      }
+
+      // 2. Soft fallback to browser SpeechSynthesis with matching timbre & volume
+      return await speakWithLocalFallback(cleaned, options, clampedVolume, seq, id);
+    },
+    [cleanupAudio, isLocalSupported, speakWithLocalFallback]
+  );
+
+  return { isSupported: true, isSpeaking, isLoadingAudio, speakingId, speak, stop };
 }

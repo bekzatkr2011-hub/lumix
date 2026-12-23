@@ -43,6 +43,7 @@ function loadInitialLang(): Lang {
 function loadInitialVoiceSettings(initialLang: Lang): VoiceSettings {
   const defaultVoiceLang: VoiceLangCode = initialLang === 'kz' ? 'kk-KZ' : 'ru-RU';
   const fallback: VoiceSettings = {
+    voice: 'orbit',
     voiceLang: defaultVoiceLang,
     voiceURI: '',
     volume: 0.9,
@@ -53,6 +54,7 @@ function loadInitialVoiceSettings(initialLang: Lang): VoiceSettings {
     const raw = window.localStorage.getItem(STORAGE_KEY_VOICE_SETTINGS);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<VoiceSettings>;
+    const voice = parsed.voice === 'ember' ? 'ember' : 'orbit';
     const voiceLang =
       typeof parsed.voiceLang === 'string' && VALID_VOICE_LANGS.has(parsed.voiceLang as VoiceLangCode)
         ? (parsed.voiceLang as VoiceLangCode)
@@ -62,7 +64,7 @@ function loadInitialVoiceSettings(initialLang: Lang): VoiceSettings {
       typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
         ? Math.max(0, Math.min(1, parsed.volume))
         : 0.9;
-    return { voiceLang, voiceURI, volume };
+    return { voice, voiceLang, voiceURI, volume };
   } catch {
     return fallback;
   }

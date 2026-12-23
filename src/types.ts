@@ -10,7 +10,10 @@ export type VoiceLangCode =
   | 'es-ES'
   | 'zh-CN';
 
+export type VoicePersona = 'orbit' | 'ember';
+
 export interface VoiceSettings {
+  voice: VoicePersona;
   voiceLang: VoiceLangCode;
   voiceURI: string;
   volume: number; // 0..1

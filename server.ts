@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import lumixHandler from './api/lumix.ts';
+import ttsHandler from './api/tts.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -18,6 +19,14 @@ async function startServer() {
   });
 
   app.all('/api/lumix', (_req, res) => {
+    res.status(405).json({ error: 'Method not allowed' });
+  });
+
+  app.post('/api/tts', async (req, res) => {
+    await ttsHandler(req, res);
+  });
+
+  app.all('/api/tts', (_req, res) => {
     res.status(405).json({ error: 'Method not allowed' });
   });
 

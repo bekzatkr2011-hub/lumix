@@ -1,4 +1,4 @@
-import { ArrowLeft, Mic, MicOff, Send, Settings, Square, Trash2, Volume2 } from 'lucide-react';
+import { ArrowLeft, Loader2, Mic, MicOff, Send, Settings, Square, Trash2, Volume2 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { getVoiceLanguageMeta, I18N } from '../i18n';
 import {
@@ -33,7 +33,7 @@ export function LumixAssistantOverlay({
   onClose,
 }: LumixAssistantOverlayProps) {
   const t = I18N[lang];
-  const { isSpeaking, speakingId, speak, stop: stopSpeech } = useSpeechSynthesis();
+  const { isSpeaking, isLoadingAudio, speakingId, speak, stop: stopSpeech } = useSpeechSynthesis();
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
@@ -456,7 +456,7 @@ export function LumixAssistantOverlay({
   };
 
   const handleReplaySpeech = (msg: ChatMessage) => {
-    if (isSpeaking && speakingId === msg.id) {
+    if ((isSpeaking || isLoadingAudio) && speakingId === msg.id) {
       stopSpeech();
       scheduleWakeResume(450);
       return;
@@ -644,6 +644,7 @@ export function LumixAssistantOverlay({
               {messages.map((msg) => {
                 const isUser = msg.role === 'user';
                 const isThisSpeaking = isSpeaking && speakingId === msg.id;
+                const isThisLoading = isLoadingAudio && speakingId === msg.id;
 
                 return (
                   <div
@@ -667,7 +668,12 @@ export function LumixAssistantOverlay({
                           onClick={() => handleReplaySpeech(msg)}
                           className="mt-2.5 inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-2.5 text-xs font-medium text-slate-300 transition hover:border-[#8CA6FF]/40 hover:bg-white/[0.1] hover:text-white active:scale-95"
                         >
-                          {isThisSpeaking ? (
+                          {isThisLoading ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#A5B8FF]" aria-hidden="true" />
+                              <span>{t.testSoundLoading}</span>
+                            </>
+                          ) : isThisSpeaking ? (
                             <>
                               <Square className="h-3 w-3 fill-current text-[#A5B8FF]" aria-hidden="true" />
                               <span>{t.stopSpeech}</span>
