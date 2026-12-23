@@ -1,14 +1,6 @@
 export type Lang = 'ru' | 'kz';
 
-export type VoiceLangCode =
-  | 'ru-RU'
-  | 'kk-KZ'
-  | 'en-US'
-  | 'tr-TR'
-  | 'fr-FR'
-  | 'de-DE'
-  | 'es-ES'
-  | 'zh-CN';
+export type VoiceLangCode = 'ru-RU' | 'kk-KZ';
 
 export type VoicePersona = 'orbit' | 'ember';
 

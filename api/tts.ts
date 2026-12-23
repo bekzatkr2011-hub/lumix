@@ -21,16 +21,7 @@ interface HttpResponseLike {
 
 const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
 
-const SUPPORTED_TTS_LANGS = new Set([
-  'ru-RU',
-  'kk-KZ',
-  'en-US',
-  'tr-TR',
-  'fr-FR',
-  'de-DE',
-  'es-ES',
-  'zh-CN',
-]);
+const SUPPORTED_TTS_LANGS = new Set(['ru-RU', 'kk-KZ']);
 
 const VOICE_PRESETS: Record<VoicePersona, { geminiVoice: string; style: string }> = {
   orbit: {

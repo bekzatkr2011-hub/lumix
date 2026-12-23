@@ -6,12 +6,6 @@ type LumixMode = 'organizer' | 'assistant';
 const SUPPORTED_VOICE_LANGS: Record<string, string> = {
   'ru-RU': 'Russian (русский язык)',
   'kk-KZ': 'Kazakh (қазақ тілі)',
-  'en-US': 'English',
-  'tr-TR': 'Turkish (Türkçe)',
-  'fr-FR': 'French (français)',
-  'de-DE': 'German (Deutsch)',
-  'es-ES': 'Spanish (español)',
-  'zh-CN': 'Simplified Chinese (简体中文)',
 };
 
 interface HistoryMessage {
