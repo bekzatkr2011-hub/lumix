@@ -1,5 +1,21 @@
 export type Lang = 'ru' | 'kz';
 
+export type VoiceLangCode =
+  | 'ru-RU'
+  | 'kk-KZ'
+  | 'en-US'
+  | 'tr-TR'
+  | 'fr-FR'
+  | 'de-DE'
+  | 'es-ES'
+  | 'zh-CN';
+
+export interface VoiceSettings {
+  voiceLang: VoiceLangCode;
+  voiceURI: string;
+  volume: number; // 0..1
+}
+
 export type TaskFilter = 'all' | 'active' | 'done';
 
 export type OrbState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'wake';

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getLocaleCode } from '../i18n';
-import type { Lang } from '../types';
+import type { VoiceLangCode, VoiceSettings } from '../types';
 
 export interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -66,7 +65,11 @@ const WAKE_WORD_PATTERNS = [
 ];
 
 export function matchesWakeWord(transcript: string): boolean {
-  const normalized = transcript.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const normalized = transcript
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!normalized) return false;
   return WAKE_WORD_PATTERNS.some((pattern) => normalized.includes(pattern));
 }
@@ -82,18 +85,67 @@ export function extractQueryAfterWakeWord(transcript: string): string {
   return '';
 }
 
-function pickBestVoice(voices: SpeechSynthesisVoice[], lang: Lang): SpeechSynthesisVoice | null {
+export function getVoicesForLanguage(
+  voices: SpeechSynthesisVoice[],
+  voiceLang: VoiceLangCode
+): SpeechSynthesisVoice[] {
+  const target = voiceLang.toLowerCase();
+  const prefix = target.split('-')[0];
+  const exact = voices.filter((v) => v.lang.toLowerCase().replace('_', '-') === target);
+  const sameBase = voices.filter((v) => {
+    const normalized = v.lang.toLowerCase().replace('_', '-');
+    return normalized !== target && normalized.startsWith(`${prefix}-`);
+  });
+  return [...exact, ...sameBase];
+}
+
+function pickBestVoice(
+  voices: SpeechSynthesisVoice[],
+  voiceLang: VoiceLangCode,
+  preferredURI?: string
+): SpeechSynthesisVoice | null {
   if (voices.length === 0) return null;
-  const exactPrefix = lang === 'kz' ? 'kk' : 'ru';
-  const exactMatch = voices.find((v) => v.lang.toLowerCase().startsWith(exactPrefix));
-  if (exactMatch) return exactMatch;
+
+  if (preferredURI) {
+    const exactURI = voices.find((v) => v.voiceURI === preferredURI);
+    if (exactURI) return exactURI;
+  }
+
+  const matching = getVoicesForLanguage(voices, voiceLang);
+  if (matching.length > 0) return matching[0];
 
   // Fallback to Russian voice for Kazakh if OS lacks a kk-KZ voice pack
-  if (lang === 'kz') {
+  if (voiceLang === 'kk-KZ') {
     const ruFallback = voices.find((v) => v.lang.toLowerCase().startsWith('ru'));
     if (ruFallback) return ruFallback;
   }
+
   return null;
+}
+
+export function useAvailableVoices(): SpeechSynthesisVoice[] {
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+
+    const loadVoices = () => {
+      setVoices(window.speechSynthesis.getVoices());
+    };
+    loadVoices();
+    window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
+    };
+  }, []);
+
+  return voices;
+}
+
+export interface SpeakOptions {
+  voiceLang: VoiceLangCode;
+  voiceURI?: string;
+  volume?: number;
 }
 
 export function useSpeechSynthesis() {
@@ -131,21 +183,28 @@ export function useSpeechSynthesis() {
   }, [isSupported]);
 
   const speak = useCallback(
-    (text: string, lang: Lang, id?: string): Promise<void> => {
+    (text: string, options: VoiceSettings | SpeakOptions, id?: string): Promise<void> => {
       return new Promise((resolve) => {
         if (!isSupported || !text.trim()) {
           resolve();
           return;
         }
 
+        const clampedVolume =
+          typeof options.volume === 'number' && Number.isFinite(options.volume)
+            ? Math.max(0, Math.min(1, options.volume))
+            : 1;
+
+        // If volume is muted to 0%, still honor mute cleanly without forcing audio
         window.speechSynthesis.cancel();
         const cleaned = text.replace(/[*_`#>]/g, '').trim();
         const utterance = new SpeechSynthesisUtterance(cleaned);
-        utterance.lang = getLocaleCode(lang);
+        utterance.lang = options.voiceLang;
         utterance.rate = 1.02;
         utterance.pitch = 1.0;
+        utterance.volume = clampedVolume;
 
-        const chosen = pickBestVoice(voicesRef.current, lang);
+        const chosen = pickBestVoice(voicesRef.current, options.voiceLang, options.voiceURI);
         if (chosen) {
           utterance.voice = chosen;
         }

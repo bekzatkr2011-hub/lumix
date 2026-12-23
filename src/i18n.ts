@@ -1,4 +1,84 @@
-import type { Lang } from './types';
+import type { Lang, VoiceLangCode } from './types';
+
+export interface VoiceLanguageOption {
+  code: VoiceLangCode;
+  name: string;
+  shortCode: string;
+  englishName: string;
+  samplePhrase: string;
+  wakeGreeting: string;
+}
+
+export const VOICE_LANGUAGES: VoiceLanguageOption[] = [
+  {
+    code: 'ru-RU',
+    name: 'Русский',
+    shortCode: 'RU',
+    englishName: 'Russian',
+    samplePhrase: 'Привет! Я Lumix. Громкость и голос настроены отлично.',
+    wakeGreeting: 'Да, чем могу помочь?',
+  },
+  {
+    code: 'kk-KZ',
+    name: 'Қазақша',
+    shortCode: 'KZ',
+    englishName: 'Kazakh',
+    samplePhrase: 'Сәлем! Мен Lumix. Дауыс пен дыбыс деңгейі дайын.',
+    wakeGreeting: 'Иә, немен көмектесе аламын?',
+  },
+  {
+    code: 'en-US',
+    name: 'English',
+    shortCode: 'EN',
+    englishName: 'English',
+    samplePhrase: 'Hi! I am Lumix. Your voice and volume settings are ready.',
+    wakeGreeting: 'Yes, how can I help?',
+  },
+  {
+    code: 'tr-TR',
+    name: 'Türkçe',
+    shortCode: 'TR',
+    englishName: 'Turkish',
+    samplePhrase: 'Merhaba! Ben Lumix. Ses ve ses seviyesi ayarlandı.',
+    wakeGreeting: 'Evet, nasıl yardımcı olabilirim?',
+  },
+  {
+    code: 'fr-FR',
+    name: 'Français',
+    shortCode: 'FR',
+    englishName: 'French',
+    samplePhrase: 'Bonjour ! Je suis Lumix. Votre voix et le volume sont prêts.',
+    wakeGreeting: 'Oui, comment puis-je vous aider ?',
+  },
+  {
+    code: 'de-DE',
+    name: 'Deutsch',
+    shortCode: 'DE',
+    englishName: 'German',
+    samplePhrase: 'Hallo! Ich bin Lumix. Stimme und Lautstärke sind eingestellt.',
+    wakeGreeting: 'Ja, wie kann ich helfen?',
+  },
+  {
+    code: 'es-ES',
+    name: 'Español',
+    shortCode: 'ES',
+    englishName: 'Spanish',
+    samplePhrase: '¡Hola! Soy Lumix. La voz y el volumen están listos.',
+    wakeGreeting: 'Sí, ¿en qué puedo ayudarte?',
+  },
+  {
+    code: 'zh-CN',
+    name: '中文',
+    shortCode: 'ZH',
+    englishName: 'Chinese',
+    samplePhrase: '你好！我是 Lumix。语音和音量已准备就绪。',
+    wakeGreeting: '在的，有什么可以帮您？',
+  },
+];
+
+export function getVoiceLanguageMeta(code: VoiceLangCode): VoiceLanguageOption {
+  return VOICE_LANGUAGES.find((item) => item.code === code) ?? VOICE_LANGUAGES[0];
+}
 
 export interface Translations {
   localeTag: string;
@@ -74,6 +154,19 @@ export interface Translations {
   networkError: string;
   noVoiceDetected: string;
   interimLabel: string;
+
+  // Settings Modal
+  settingsOpen: string;
+  settingsTitle: string;
+  settingsSubtitle: string;
+  voiceLangLabel: string;
+  voiceSelectLabel: string;
+  voiceAutoOption: string;
+  voiceSingleHint: string;
+  voiceUnavailableHint: string;
+  volumeLabel: string;
+  testSound: string;
+  testSoundStop: string;
 }
 
 const RU: Translations = {
@@ -155,6 +248,18 @@ const RU: Translations = {
   networkError: 'Ошибка соединения с сервером. Проверьте интернет и попробуйте снова.',
   noVoiceDetected: 'Речь не распознана. Попробуйте ещё раз чуть громче.',
   interimLabel: 'Вы говорите',
+
+  settingsOpen: 'Настройки',
+  settingsTitle: 'Настройки Lumix',
+  settingsSubtitle: 'Язык общения, голос и громкость озвучки',
+  voiceLangLabel: 'Язык озвучки и диалога',
+  voiceSelectLabel: 'Голос браузера',
+  voiceAutoOption: 'Автоматический выбор',
+  voiceSingleHint: 'Доступен стандартный голос системы для этого языка.',
+  voiceUnavailableHint: 'В браузере нет отдельного голосового пакета — будет использован системный голос.',
+  volumeLabel: 'Громкость голоса',
+  testSound: 'Проверить звук',
+  testSoundStop: 'Остановить',
 };
 
 const KZ: Translations = {
@@ -236,6 +341,18 @@ const KZ: Translations = {
   networkError: 'Сервермен байланыс үзілді. Интернетті тексеріп қайталап көріңіз.',
   noVoiceDetected: 'Дауыс танылмады. Анығырақ қайталап көріңіз.',
   interimLabel: 'Сіз айтып жатырсыз',
+
+  settingsOpen: 'Баптаулар',
+  settingsTitle: 'Lumix баптаулары',
+  settingsSubtitle: 'Сұхбат тілі, дауыс және дыбыс деңгейі',
+  voiceLangLabel: 'Дауыс пен сұхбат тілі',
+  voiceSelectLabel: 'Браузер дауысы',
+  voiceAutoOption: 'Автоматты таңдау',
+  voiceSingleHint: 'Бұл тіл үшін жүйенің стандартты дауысы қолжетімді.',
+  voiceUnavailableHint: 'Браузерде бөлек дауыс пакеті жоқ — жүйелік дауыс қолданылады.',
+  volumeLabel: 'Дауыс деңгейі',
+  testSound: 'Дыбысты тексеру',
+  testSoundStop: 'Тоқтату',
 };
 
 export const I18N: Record<Lang, Translations> = { ru: RU, kz: KZ };

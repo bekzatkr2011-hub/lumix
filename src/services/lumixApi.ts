@@ -1,8 +1,9 @@
-import type { ChatMessage, Lang, LumixApiResponse } from '../types';
+import type { ChatMessage, Lang, LumixApiResponse, VoiceLangCode } from '../types';
 
 interface SendLumixParams {
   message: string;
   lang: Lang;
+  voiceLang?: VoiceLangCode;
   mode: 'organizer' | 'assistant';
   history?: ChatMessage[];
 }
@@ -10,6 +11,7 @@ interface SendLumixParams {
 export async function sendToLumix({
   message,
   lang,
+  voiceLang,
   mode,
   history = [],
 }: SendLumixParams): Promise<LumixApiResponse> {
@@ -20,6 +22,7 @@ export async function sendToLumix({
   const payload = {
     message,
     lang,
+    voiceLang,
     mode,
     nowISO: now.toISOString(),
     timezone,

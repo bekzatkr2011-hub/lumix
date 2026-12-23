@@ -1,6 +1,6 @@
-import { ArrowLeft, Mic, MicOff, Send, Square, Trash2, Volume2 } from 'lucide-react';
+import { ArrowLeft, Mic, MicOff, Send, Settings, Square, Trash2, Volume2 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { getLocaleCode, I18N } from '../i18n';
+import { getVoiceLanguageMeta, I18N } from '../i18n';
 import {
   extractQueryAfterWakeWord,
   getSpeechRecognitionCtor,
@@ -9,13 +9,15 @@ import {
   useSpeechSynthesis,
 } from '../hooks/useSpeech';
 import { sendToLumix } from '../services/lumixApi';
-import type { ChatMessage, Lang, OrbState } from '../types';
+import type { ChatMessage, Lang, OrbState, VoiceSettings } from '../types';
 import { LangSwitch } from './LangSwitch';
 import { LumixOrb } from './LumixOrb';
 
 interface LumixAssistantOverlayProps {
   lang: Lang;
   onLangChange: (lang: Lang) => void;
+  voiceSettings: VoiceSettings;
+  onOpenSettings: () => void;
   onClose: () => void;
 }
 
@@ -26,6 +28,8 @@ function createMessageId(): string {
 export function LumixAssistantOverlay({
   lang,
   onLangChange,
+  voiceSettings,
+  onOpenSettings,
   onClose,
 }: LumixAssistantOverlayProps) {
   const t = I18N[lang];
@@ -51,6 +55,7 @@ export function LumixAssistantOverlay({
   const isSpeakingRef = useRef(false);
   const wakeEnabledRef = useRef(false);
   const langRef = useRef<Lang>(lang);
+  const voiceSettingsRef = useRef<VoiceSettings>(voiceSettings);
   const messagesRef = useRef<ChatMessage[]>([]);
   const finalCaptureRef = useRef('');
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -58,6 +63,10 @@ export function LumixAssistantOverlay({
   useEffect(() => {
     langRef.current = lang;
   }, [lang]);
+
+  useEffect(() => {
+    voiceSettingsRef.current = voiceSettings;
+  }, [voiceSettings]);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -165,12 +174,14 @@ export function LumixAssistantOverlay({
       isThinkingRef.current = true;
 
       const currentLang = langRef.current;
+      const currentVoiceSettings = voiceSettingsRef.current;
       const strings = I18N[currentLang];
 
       try {
         const result = await sendToLumix({
           message: cleaned,
           lang: currentLang,
+          voiceLang: currentVoiceSettings.voiceLang,
           mode: 'assistant',
           history: historyForCall,
         });
@@ -191,7 +202,7 @@ export function LumixAssistantOverlay({
         }
 
         isSpeakingRef.current = true;
-        await speak(replyText, currentLang, assistantId);
+        await speak(replyText, voiceSettingsRef.current, assistantId);
         isSpeakingRef.current = false;
       } catch (err) {
         const msg = err instanceof Error ? err.message : strings.networkError;
@@ -231,7 +242,7 @@ export function LumixAssistantOverlay({
     finalCaptureRef.current = '';
 
     const recognition = new Ctor();
-    recognition.lang = getLocaleCode(langRef.current);
+    recognition.lang = voiceSettingsRef.current.voiceLang;
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
@@ -316,7 +327,7 @@ export function LumixAssistantOverlay({
     stopWakeListener();
 
     const recognition = new Ctor();
-    recognition.lang = getLocaleCode(langRef.current);
+    recognition.lang = voiceSettingsRef.current.voiceLang;
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
@@ -343,8 +354,10 @@ export function LumixAssistantOverlay({
           void sendAssistantPrompt(remainder);
         } else {
           void (async () => {
+            const currentSettings = voiceSettingsRef.current;
+            const greeting = getVoiceLanguageMeta(currentSettings.voiceLang).wakeGreeting;
             isSpeakingRef.current = true;
-            await speak(I18N[langRef.current].wakeWordGreeting, langRef.current);
+            await speak(greeting, currentSettings);
             isSpeakingRef.current = false;
             if (mountedRef.current && wakeEnabledRef.current) {
               startActiveCaptureRef.current();
@@ -389,7 +402,7 @@ export function LumixAssistantOverlay({
     startActiveCaptureRef.current = startActiveCapture;
   }, [startActiveCapture]);
 
-  // Start/stop wake-word listener when toggle or language changes
+  // Start/stop wake-word listener when toggle or voice language changes
   useEffect(() => {
     if (wakeWordEnabled) {
       stopWakeListener();
@@ -397,7 +410,7 @@ export function LumixAssistantOverlay({
     } else {
       stopWakeListener();
     }
-  }, [wakeWordEnabled, lang, startWakeListener, stopWakeListener]);
+  }, [wakeWordEnabled, lang, voiceSettings.voiceLang, startWakeListener, stopWakeListener]);
 
   // Cleanup everything on unmount
   useEffect(() => {
@@ -451,7 +464,7 @@ export function LumixAssistantOverlay({
     stopWakeListener();
     void (async () => {
       isSpeakingRef.current = true;
-      await speak(msg.text, langRef.current, msg.id);
+      await speak(msg.text, voiceSettingsRef.current, msg.id);
       isSpeakingRef.current = false;
       scheduleWakeResume(500);
     })();
@@ -514,7 +527,7 @@ export function LumixAssistantOverlay({
             Lumix
           </span>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {hasConversation && (
               <button
                 type="button"
@@ -530,6 +543,15 @@ export function LumixAssistantOverlay({
               </button>
             )}
             <LangSwitch lang={lang} onChange={onLangChange} />
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label={t.settingsOpen}
+              title={t.settingsOpen}
+              className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-slate-300 transition hover:border-white/20 hover:bg-white/[0.1] hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6382FF]/70"
+            >
+              <Settings className="h-[17px] w-[17px]" aria-hidden="true" />
+            </button>
           </div>
         </div>
       </header>

@@ -2,13 +2,17 @@ import { Bell, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { LumixAssistantOverlay } from './components/LumixAssistantOverlay';
 import { OrganizerView } from './components/OrganizerView';
+import { SettingsModal } from './components/SettingsModal';
 import { useTaskNotifications } from './hooks/useNotifications';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
-import { I18N } from './i18n';
-import type { Lang, TaskItem } from './types';
+import { I18N, VOICE_LANGUAGES } from './i18n';
+import type { Lang, TaskItem, VoiceLangCode, VoiceSettings } from './types';
 
 const STORAGE_KEY_TASKS = 'lumix_tasks_v1';
 const STORAGE_KEY_LANG = 'lumix_lang_v1';
+const STORAGE_KEY_VOICE_SETTINGS = 'lumix_voice_settings_v1';
+
+const VALID_VOICE_LANGS = new Set<VoiceLangCode>(VOICE_LANGUAGES.map((v) => v.code));
 
 function loadInitialTasks(): TaskItem[] {
   if (typeof window === 'undefined') return [];
@@ -36,10 +40,42 @@ function loadInitialLang(): Lang {
   return saved === 'kz' ? 'kz' : 'ru';
 }
 
+function loadInitialVoiceSettings(initialLang: Lang): VoiceSettings {
+  const defaultVoiceLang: VoiceLangCode = initialLang === 'kz' ? 'kk-KZ' : 'ru-RU';
+  const fallback: VoiceSettings = {
+    voiceLang: defaultVoiceLang,
+    voiceURI: '',
+    volume: 0.9,
+  };
+
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY_VOICE_SETTINGS);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<VoiceSettings>;
+    const voiceLang =
+      typeof parsed.voiceLang === 'string' && VALID_VOICE_LANGS.has(parsed.voiceLang as VoiceLangCode)
+        ? (parsed.voiceLang as VoiceLangCode)
+        : defaultVoiceLang;
+    const voiceURI = typeof parsed.voiceURI === 'string' ? parsed.voiceURI : '';
+    const volume =
+      typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
+        ? Math.max(0, Math.min(1, parsed.volume))
+        : 0.9;
+    return { voiceLang, voiceURI, volume };
+  } catch {
+    return fallback;
+  }
+}
+
 export default function App() {
   const [lang, setLang] = useState<Lang>(loadInitialLang);
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() =>
+    loadInitialVoiceSettings(loadInitialLang())
+  );
   const [tasks, setTasks] = useState<TaskItem[]>(loadInitialTasks);
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [activeReminder, setActiveReminder] = useState<TaskItem | null>(null);
   const isOnline = useOnlineStatus();
   const t = I18N[lang];
@@ -60,6 +96,33 @@ export default function App() {
     }
     document.documentElement.lang = lang === 'kz' ? 'kk' : 'ru';
   }, [lang]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY_VOICE_SETTINGS, JSON.stringify(voiceSettings));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [voiceSettings]);
+
+  const handleLangChange = useCallback((nextLang: Lang) => {
+    setLang(nextLang);
+    // Keep speech language in sync with the quick RU/KZ header switch
+    setVoiceSettings((prev) => ({
+      ...prev,
+      voiceLang: nextLang === 'kz' ? 'kk-KZ' : 'ru-RU',
+      voiceURI: '',
+    }));
+  }, []);
+
+  const handleVoiceSettingsChange = useCallback((next: VoiceSettings) => {
+    setVoiceSettings(next);
+    if (next.voiceLang === 'ru-RU') {
+      setLang('ru');
+    } else if (next.voiceLang === 'kk-KZ') {
+      setLang('kz');
+    }
+  }, []);
 
   const handleAddTask = useCallback(
     ({ title, datetimeISO, source }: { title: string; datetimeISO: string; source: 'manual' | 'voice' }) => {
@@ -112,7 +175,9 @@ export default function App() {
     <>
       <OrganizerView
         lang={lang}
-        onLangChange={setLang}
+        onLangChange={handleLangChange}
+        voiceSettings={voiceSettings}
+        onOpenSettings={() => setIsSettingsOpen(true)}
         tasks={tasks}
         onAddTask={handleAddTask}
         onToggleTask={handleToggleTask}
@@ -126,8 +191,19 @@ export default function App() {
       {isAssistantOpen && (
         <LumixAssistantOverlay
           lang={lang}
-          onLangChange={setLang}
+          onLangChange={handleLangChange}
+          voiceSettings={voiceSettings}
+          onOpenSettings={() => setIsSettingsOpen(true)}
           onClose={() => setIsAssistantOpen(false)}
+        />
+      )}
+
+      {isSettingsOpen && (
+        <SettingsModal
+          uiLang={lang}
+          voiceSettings={voiceSettings}
+          onChange={handleVoiceSettingsChange}
+          onClose={() => setIsSettingsOpen(false)}
         />
       )}
 

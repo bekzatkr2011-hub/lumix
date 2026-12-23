@@ -7,11 +7,12 @@ import {
   Mic,
   MicOff,
   Plus,
+  Settings,
   Sparkles,
   X,
 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getDefaultDateTimeLocal, getLocaleCode, I18N } from '../i18n';
+import { getDefaultDateTimeLocal, I18N } from '../i18n';
 import {
   getSpeechRecognitionCtor,
   type SpeechRecognitionLike,
@@ -19,7 +20,7 @@ import {
 } from '../hooks/useSpeech';
 import type { NotificationStatus } from '../hooks/useNotifications';
 import { sendToLumix } from '../services/lumixApi';
-import type { Lang, TaskFilter, TaskItem } from '../types';
+import type { Lang, TaskFilter, TaskItem, VoiceSettings } from '../types';
 import { LangSwitch } from './LangSwitch';
 import { PWAInstallButton } from './PWAInstallButton';
 import { TaskCard } from './TaskCard';
@@ -27,6 +28,8 @@ import { TaskCard } from './TaskCard';
 interface OrganizerViewProps {
   lang: Lang;
   onLangChange: (lang: Lang) => void;
+  voiceSettings: VoiceSettings;
+  onOpenSettings: () => void;
   tasks: TaskItem[];
   onAddTask: (task: { title: string; datetimeISO: string; source: 'manual' | 'voice' }) => void;
   onToggleTask: (id: string) => void;
@@ -45,6 +48,8 @@ interface FeedbackBanner {
 export function OrganizerView({
   lang,
   onLangChange,
+  voiceSettings,
+  onOpenSettings,
   tasks,
   onAddTask,
   onToggleTask,
@@ -111,6 +116,7 @@ export function OrganizerView({
         const result = await sendToLumix({
           message: cleaned,
           lang,
+          voiceLang: voiceSettings.voiceLang,
           mode: 'organizer',
         });
 
@@ -124,11 +130,11 @@ export function OrganizerView({
           });
           const spoken = reply || `${t.taskCreatedToast}: ${result.task.title}`;
           setFeedback({ type: 'success', text: spoken });
-          void speak(spoken, lang);
+          void speak(spoken, voiceSettings);
         } else {
           const message = reply || t.emptySubtitle;
           setFeedback({ type: 'info', text: message });
-          void speak(message, lang);
+          void speak(message, voiceSettings);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : t.networkError;
@@ -137,7 +143,7 @@ export function OrganizerView({
         setIsProcessingVoice(false);
       }
     },
-    [lang, onAddTask, speak, t]
+    [lang, onAddTask, speak, t, voiceSettings]
   );
 
   const stopVoiceCapture = useCallback(() => {
@@ -169,7 +175,7 @@ export function OrganizerView({
     finalTranscriptRef.current = '';
 
     const recognition = new Ctor();
-    recognition.lang = getLocaleCode(lang);
+    recognition.lang = voiceSettings.voiceLang;
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
@@ -221,7 +227,7 @@ export function OrganizerView({
       setIsListening(false);
       setFeedback({ type: 'error', text: t.speechUnsupported });
     }
-  }, [isListening, lang, processVoiceCommand, stopSpeech, stopVoiceCapture, t]);
+  }, [isListening, processVoiceCommand, stopSpeech, stopVoiceCapture, t, voiceSettings.voiceLang]);
 
   const handleManualSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -253,20 +259,29 @@ export function OrganizerView({
       {/* Header (shrink-0) */}
       <header className="lumix-glass-strong pt-safe shrink-0 border-b">
         <div className="mx-auto flex h-[58px] w-full max-w-5xl items-center justify-between gap-2 px-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             <img
               src="/icon.svg"
               alt="Lumix"
-              className="h-8 w-8 shrink-0 rounded-xl shadow-[0_0_16px_rgba(99,130,255,0.4)]"
+              className="h-7 w-7 shrink-0 rounded-xl shadow-[0_0_16px_rgba(99,130,255,0.4)] sm:h-8 sm:w-8"
             />
-            <span className="font-display whitespace-nowrap shrink-0 text-lg font-semibold tracking-tight text-white">
+            <span className="font-display whitespace-nowrap shrink-0 text-[15px] font-semibold tracking-tight text-white sm:text-lg">
               Lumix
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <PWAInstallButton lang={lang} />
             <LangSwitch lang={lang} onChange={onLangChange} />
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label={t.settingsOpen}
+              title={t.settingsOpen}
+              className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-slate-300 backdrop-blur-md transition hover:border-white/20 hover:bg-white/[0.1] hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6382FF]/70 sm:min-h-[38px] sm:min-w-[38px]"
+            >
+              <Settings className="h-[17px] w-[17px]" aria-hidden="true" />
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -274,7 +289,7 @@ export function OrganizerView({
                 stopSpeech();
                 onOpenAssistant();
               }}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#8CA6FF]/35 bg-gradient-to-r from-[#5B7CFA]/25 to-[#8B5CF6]/25 px-3 text-xs font-semibold text-[#EDF1FF] shadow-[0_0_20px_rgba(99,130,255,0.22)] backdrop-blur-md transition hover:border-[#A5B8FF]/55 hover:from-[#5B7CFA]/38 hover:to-[#8B5CF6]/38 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8CA6FF]"
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-[#8CA6FF]/35 bg-gradient-to-r from-[#5B7CFA]/25 to-[#8B5CF6]/25 px-2.5 text-[11px] font-semibold text-[#EDF1FF] shadow-[0_0_20px_rgba(99,130,255,0.22)] backdrop-blur-md transition hover:border-[#A5B8FF]/55 hover:from-[#5B7CFA]/38 hover:to-[#8B5CF6]/38 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8CA6FF] sm:min-h-[38px] sm:gap-1.5 sm:px-3 sm:text-xs"
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#A5B8FF]" aria-hidden="true" />
               <span>{t.askLumix}</span>

@@ -3,6 +3,17 @@ import { GoogleGenAI } from '@google/genai';
 type Lang = 'ru' | 'kz';
 type LumixMode = 'organizer' | 'assistant';
 
+const SUPPORTED_VOICE_LANGS: Record<string, string> = {
+  'ru-RU': 'Russian (русский язык)',
+  'kk-KZ': 'Kazakh (қазақ тілі)',
+  'en-US': 'English',
+  'tr-TR': 'Turkish (Türkçe)',
+  'fr-FR': 'French (français)',
+  'de-DE': 'German (Deutsch)',
+  'es-ES': 'Spanish (español)',
+  'zh-CN': 'Simplified Chinese (简体中文)',
+};
+
 interface HistoryMessage {
   role: 'user' | 'assistant';
   text: string;
@@ -11,6 +22,7 @@ interface HistoryMessage {
 export interface LumixRequestBody {
   message?: string;
   lang?: Lang;
+  voiceLang?: string;
   mode?: LumixMode;
   history?: HistoryMessage[];
   nowISO?: string;
@@ -36,24 +48,24 @@ const ORGANIZER_SCHEMA = {
   properties: {
     reply: {
       type: 'string',
-      description: 'Краткий, естественный и дружелюбный ответ пользователю для озвучивания (1-2 предложения, без markdown).',
+      description: 'Short, warm, natural confirmation reply suitable for text-to-speech (1-2 sentences, no markdown).',
     },
     action: {
       type: 'string',
       enum: ['create_task', 'chat'],
-      description: 'create_task — если пользователь просит создать задачу/напоминание; иначе chat.',
+      description: 'create_task when user asks to create a task/reminder; otherwise chat.',
     },
     task: {
       type: 'object',
-      description: 'Заполняется, когда action равен create_task.',
+      description: 'Populated when action is create_task.',
       properties: {
         title: {
           type: 'string',
-          description: 'Короткий и понятный текст задачи без слов "напомни", "создай задачу", времени и даты.',
+          description: 'Concise task title without reminder command words, date, or time.',
         },
         datetimeISO: {
           type: 'string',
-          description: 'Точная дата и время напоминания в формате ISO 8601 со смещением часового пояса пользователя (например, 2026-12-24T17:00:00+05:00). Если время не указано, поставь ближайшее разумное время (через 1 час или 09:00 следующего дня).',
+          description: 'Exact reminder timestamp in ISO 8601 format with the user timezone offset (e.g., 2026-12-24T17:00:00+05:00).',
         },
       },
       required: ['title', 'datetimeISO'],
@@ -61,6 +73,13 @@ const ORGANIZER_SCHEMA = {
   },
   required: ['reply', 'action'],
 };
+
+function resolveVoiceLang(rawVoiceLang: unknown, fallbackLang: Lang): string {
+  if (typeof rawVoiceLang === 'string' && rawVoiceLang in SUPPORTED_VOICE_LANGS) {
+    return rawVoiceLang;
+  }
+  return fallbackLang === 'kz' ? 'kk-KZ' : 'ru-RU';
+}
 
 function getLocalizedError(lang: Lang, code: 'missing_key' | 'invalid_key' | 'quota' | 'bad_request' | 'server'): string {
   if (lang === 'kz') {
@@ -101,50 +120,29 @@ function formatOffsetString(offsetMinutes: number): string {
   return `${sign}${hh}:${mm}`;
 }
 
-function buildOrganizerSystemPrompt(lang: Lang, nowISO: string, timezone: string, offsetMinutes: number): string {
+function buildOrganizerSystemPrompt(voiceLang: string, nowISO: string, timezone: string, offsetMinutes: number): string {
   const isoOffset = formatOffsetString(offsetMinutes);
-  if (lang === 'kz') {
-    return [
-      'Сен — Lumix, пайдаланушының ақылды тапсырмалар органайзері мен дауыстық көмекшісісің.',
-      `Қазіргі уақыт (ISO): ${nowISO}. Уақыт белдеуі: ${timezone} (UTC${isoOffset}).`,
-      'Тек қазақ тілінде жауап бер.',
-      'Егер пайдаланушы тапсырма қосуды, еске салуды немесе бір істі жоспарлауды сұраса (мысалы: "ертең сағат 17:00-де ағама хабарласуды еске сал"), action мәнін "create_task" деп қойып, task.title және task.datetimeISO өрістерін нақты толтыр.',
-      `datetimeISO міндетті түрде UTC${isoOffset} ығысуымен ISO 8601 форматында болуы тиіс (мысалы: 2026-12-24T17:00:00${isoOffset}).`,
-      'Егер пайдаланушы жай сұрақ қойса, action мәнін "chat" деп қойып, task өрісін қоспа.',
-      'reply өрісі дауыстап оқуға арналған: қысқа, табиғи, 1-2 сөйлем, markdown және эмодзисіз жаз.',
-    ].join(' ');
-  }
-
+  const langLabel = SUPPORTED_VOICE_LANGS[voiceLang] ?? 'Russian';
   return [
-    'Ты — Lumix, умный органайзер задач и голосовой ИИ-ассистент.',
-    `Текущее локальное время пользователя (ISO): ${nowISO}. Часовой пояс: ${timezone} (UTC${isoOffset}).`,
-    'Отвечай строго на русском языке.',
-    'Если пользователь просит создать задачу, напоминание или запланировать дело (например: «напомни завтра в 17:00 позвонить брату», «встреча в пятницу в 14:30», «купить молоко через час»), верни action: "create_task" и заполни task.title (краткая суть дела) и task.datetimeISO.',
-    `task.datetimeISO должен быть точным моментом в формате ISO 8601 со смещением пользователя UTC${isoOffset} (например: 2026-12-24T17:00:00${isoOffset}).`,
-    'Если пользователь не просит создавать задачу, верни action: "chat" без объекта task.',
-    'Поле reply предназначено для озвучки голосом: коротко, тепло, естественно, 1-2 предложения, без markdown, списков и эмодзи.',
+    'You are Lumix, a smart task organizer and voice AI assistant.',
+    `Current local user time (ISO): ${nowISO}. Timezone: ${timezone} (UTC${isoOffset}).`,
+    `Always write the reply and task.title strictly in ${langLabel} (${voiceLang}).`,
+    'If the user asks to create a task, reminder, or schedule an event in any language (for example: "напомни завтра в 17:00 позвонить брату", "remind me tomorrow at 5pm to call my brother", "ертең сағат 17:00-де ағама хабарласуды еске сал"), return action: "create_task" and fill task.title (concise task text without date/time or command words) and task.datetimeISO.',
+    `task.datetimeISO must be an exact ISO 8601 timestamp with offset UTC${isoOffset} (e.g. 2026-12-24T17:00:00${isoOffset}). If no time is given, pick a sensible upcoming time (1 hour later or 09:00 next day).`,
+    'If the user is just asking a question and not creating a task, return action: "chat" without task.',
+    'The reply field will be spoken aloud: keep it short, warm, natural (1-2 sentences), with no markdown, lists, or emojis.',
   ].join(' ');
 }
 
-function buildAssistantSystemPrompt(lang: Lang, nowISO: string, timezone: string): string {
-  if (lang === 'kz') {
-    return [
-      'Сен — Lumix, Apple Intelligence / Siri стиліндегі жылдам, сыпайы және ақылды дауыстық ИИ-ассистентсің.',
-      `Қазіргі уақыт: ${nowISO} (${timezone}).`,
-      'Тек қазақ тілінде, табиғи ауызекі стильде жауап бер.',
-      'Жауаптарыңды қысқа, нақты және дауыстап оқуға ыңғайлы етіп жаз (әдетте 1-4 сөйлем, егер пайдаланушы толық түсіндіруді сұрамаса).',
-      'Markdown белгілерін (*, #, `, -) және эмодзилерді қолданба.',
-      'Бұл таза сұхбат режимі: тапсырмаларды сақтамайсың, тек сұрақтарға жауап бересің, ой бөлісесің және көмектесесің.',
-    ].join(' ');
-  }
-
+function buildAssistantSystemPrompt(voiceLang: string, nowISO: string, timezone: string): string {
+  const langLabel = SUPPORTED_VOICE_LANGS[voiceLang] ?? 'Russian';
   return [
-    'Ты — Lumix, быстрый, умный и доброжелательный голосовой ИИ-ассистент в духе Siri и Apple Intelligence.',
-    `Текущее локальное время: ${nowISO} (${timezone}).`,
-    'Отвечай строго на русском языке, живым естественным языком.',
-    'Пиши ответы так, чтобы их было приятно слушать вслух: лаконично и по делу (обычно 1-4 предложения, если пользователь явно не просит подробный разбор).',
-    'Не используй markdown-разметку (*, #, `, -) и эмодзи.',
-    'Это режим чистого диалога: ты не сохраняешь задачи и напоминания, а просто общаешься, объясняешь, придумываешь идеи и помогаешь с вопросами.',
+    'You are Lumix, a fast, thoughtful, and friendly voice AI assistant inspired by Apple Intelligence and Siri.',
+    `Current local time: ${nowISO} (${timezone}).`,
+    `Always respond strictly in ${langLabel} (${voiceLang}), using natural spoken language.`,
+    'Write replies that sound great when read aloud: concise and helpful (typically 1-4 sentences unless the user asks for deep detail).',
+    'Do not use markdown formatting (*, #, `, -) or emojis.',
+    'This is a pure conversation mode: you do not save tasks or reminders; just chat, explain, brainstorm, and answer questions.',
   ].join(' ');
 }
 
@@ -220,6 +218,7 @@ export default async function handler(req: HttpRequestLike, res: HttpResponseLik
   }
 
   const lang: Lang = body.lang === 'kz' ? 'kz' : 'ru';
+  const voiceLang = resolveVoiceLang(body.voiceLang, lang);
   const mode: LumixMode = body.mode === 'organizer' ? 'organizer' : 'assistant';
   const message = typeof body.message === 'string' ? body.message.trim().slice(0, 4000) : '';
   const nowISO = typeof body.nowISO === 'string' && body.nowISO.length > 0 ? body.nowISO : new Date().toISOString();
@@ -248,7 +247,7 @@ export default async function handler(req: HttpRequestLike, res: HttpResponseLik
       const interaction = await ai.interactions.create({
         model: MODEL_NAME,
         input: message,
-        system_instruction: buildOrganizerSystemPrompt(lang, nowISO, timezone, timezoneOffsetMinutes),
+        system_instruction: buildOrganizerSystemPrompt(voiceLang, nowISO, timezone, timezoneOffsetMinutes),
         generation_config: {
           thinking_level: 'low',
         },
@@ -320,7 +319,7 @@ export default async function handler(req: HttpRequestLike, res: HttpResponseLik
     const interaction = await ai.interactions.create({
       model: MODEL_NAME,
       input: history.length > 0 ? inputSteps : message,
-      system_instruction: buildAssistantSystemPrompt(lang, nowISO, timezone),
+      system_instruction: buildAssistantSystemPrompt(voiceLang, nowISO, timezone),
       generation_config: {
         thinking_level: 'low',
       },

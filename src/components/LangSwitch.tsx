@@ -20,7 +20,7 @@ export function LangSwitch({ lang, onChange }: LangSwitchProps) {
             type="button"
             onClick={() => onChange(code)}
             aria-pressed={active}
-            className={`min-h-[34px] min-w-[38px] whitespace-nowrap shrink-0 rounded-[9px] px-2.5 text-xs font-semibold tracking-wide transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6382FF]/70 ${
+            className={`min-h-[34px] min-w-[32px] whitespace-nowrap shrink-0 rounded-[9px] px-2 text-xs font-semibold tracking-wide transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6382FF]/70 sm:min-w-[38px] sm:px-2.5 ${
               active
                 ? 'bg-gradient-to-br from-[#5B7CFA]/85 to-[#8B5CF6]/85 text-white shadow-[0_2px_12px_rgba(99,130,255,0.35)]'
                 : 'text-slate-400 hover:text-slate-100'
