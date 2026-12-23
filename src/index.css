@@ -1,0 +1,184 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", "Manrope", system-ui, sans-serif;
+  --font-sans: "Manrope", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-obsidian: #0b0d12;
+  --color-surface: #12151f;
+  --color-accent-blue: #6382ff;
+  --color-accent-violet: #8b5cf6;
+  --color-accent-sky: #38bdf8;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: #0b0d12;
+    color: #f4f6fb;
+    font-family: var(--font-sans);
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Native datetime picker styling for dark theme */
+  input[type="datetime-local"] {
+    color-scheme: dark;
+  }
+}
+
+/* Soft ambient Apple Intelligence backdrop */
+.lumix-bg-glow {
+  background-color: #0b0d12;
+  background-image:
+    radial-gradient(65% 45% at 15% -5%, rgba(99, 130, 255, 0.16) 0%, rgba(11, 13, 18, 0) 68%),
+    radial-gradient(55% 40% at 88% 8%, rgba(139, 92, 246, 0.15) 0%, rgba(11, 13, 18, 0) 65%),
+    radial-gradient(60% 45% at 50% 105%, rgba(56, 189, 248, 0.08) 0%, rgba(11, 13, 18, 0) 70%);
+}
+
+/* Single-elevation glassmorphism surface */
+.lumix-glass {
+  background: rgba(255, 255, 255, 0.045);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+}
+
+.lumix-glass-strong {
+  background: rgba(15, 18, 28, 0.82);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+/* Safe-area spacing utilities */
+.pt-safe {
+  padding-top: max(env(safe-area-inset-top), 0px);
+}
+
+.pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom), 12px);
+}
+
+/* Subtle dark scrollbars */
+.lumix-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.lumix-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.lumix-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+.lumix-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Compositor-only Lumix Orb animations */
+@keyframes lumix-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.88;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes lumix-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes lumix-wave {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+}
+
+@keyframes lumix-speak {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(1.12);
+  }
+  60% {
+    transform: scale(0.96);
+  }
+  80% {
+    transform: scale(1.08);
+  }
+}
+
+@keyframes lumix-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-lumix-breathe {
+  animation: lumix-breathe 4.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+.animate-lumix-spin {
+  animation: lumix-spin-slow 7s linear infinite;
+}
+
+.animate-lumix-spin-fast {
+  animation: lumix-spin-slow 2.2s linear infinite;
+}
+
+.animate-lumix-wave {
+  animation: lumix-wave 1.9s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-lumix-wave-delayed {
+  animation: lumix-wave 1.9s cubic-bezier(0.16, 1, 0.3, 1) 0.65s infinite;
+}
+
+.animate-lumix-speak {
+  animation: lumix-speak 1.25s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+.animate-lumix-enter {
+  animation: lumix-fade-up 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-lumix-breathe,
+  .animate-lumix-spin,
+  .animate-lumix-spin-fast,
+  .animate-lumix-wave,
+  .animate-lumix-wave-delayed,
+  .animate-lumix-speak,
+  .animate-lumix-enter {
+    animation: none !important;
+  }
+}

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#222746" />
+      <stop offset="55%" stop-color="#111422" />
+      <stop offset="100%" stop-color="#0B0D12" />
+    </radialGradient>
+    <radialGradient id="orbCore" cx="38%" cy="32%" r="64%">
+      <stop offset="0%" stop-color="#E6EEFF" />
+      <stop offset="28%" stop-color="#7C98FF" />
+      <stop offset="65%" stop-color="#6F54F7" />
+      <stop offset="100%" stop-color="#35207B" />
+    </radialGradient>
+    <radialGradient id="orbAura" cx="68%" cy="70%" r="56%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.7" />
+      <stop offset="55%" stop-color="#8B5CF6" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#0B0D12" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGlow)" />
+  <circle cx="256" cy="256" r="185" fill="url(#orbAura)" />
+  <circle cx="256" cy="256" r="132" fill="url(#orbCore)" />
+  <ellipse cx="222" cy="196" rx="58" ry="30" transform="rotate(-24 222 196)" fill="#FFFFFF" fill-opacity="0.26" />
+  <path
+    d="M256 176L272 238L334 256L272 274L256 336L240 274L178 256L240 238L256 176Z"
+    fill="#F8FAFF"
+    fill-opacity="0.94"
+  />
+</svg>

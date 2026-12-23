@@ -1,0 +1,6 @@
+{
+  "name": "Lumix",
+  "description": "Умный органайзер задач и голосовой ИИ-ассистент на базе Gemini с поддержкой русского и казахского языков.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
