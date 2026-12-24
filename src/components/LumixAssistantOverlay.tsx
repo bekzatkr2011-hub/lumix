@@ -4,6 +4,8 @@ import { getVoiceLanguageMeta, I18N } from '../i18n';
 import {
   extractQueryAfterWakeWord,
   getSpeechRecognitionCtor,
+  isLikelySpeakerEcho,
+  matchesFarewellPhrase,
   matchesWakeWord,
   type SpeechRecognitionLike,
   useSpeechSynthesis,
@@ -20,6 +22,10 @@ interface LumixAssistantOverlayProps {
   onOpenSettings: () => void;
   onClose: () => void;
 }
+
+const SILENCE_TIMEOUT_MS = 2600; // Auto-end live mic after ~2.6s of silence
+const FINAL_DISPATCH_DEBOUNCE_MS = 850; // Natural pause before sending finalized speech
+const INTERIM_DISPATCH_DEBOUNCE_MS = 1400; // Fallback send if browser delays isFinal
 
 function createMessageId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -39,25 +45,35 @@ export function LumixAssistantOverlay({
   const [inputText, setInputText] = useState('');
   const [interimText, setInterimText] = useState('');
   const [isListening, setIsListening] = useState(false);
+  const [isLiveSession, setIsLiveSession] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
   const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const speechSupported = getSpeechRecognitionCtor() !== null;
 
-  // Refs to keep callbacks fresh across async SpeechRecognition events
-  const activeRecognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  // Refs to keep callbacks fresh across async SpeechRecognition & TTS events
+  const liveRecognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const wakeRecognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const wakeRestartTimerRef = useRef<number | null>(null);
+  const silenceTimerRef = useRef<number | null>(null);
+  const dispatchTimerRef = useRef<number | null>(null);
+  const liveRestartTimerRef = useRef<number | null>(null);
+
   const mountedRef = useRef(true);
+  const liveSessionRef = useRef(false);
   const isListeningRef = useRef(false);
   const isThinkingRef = useRef(false);
   const isSpeakingRef = useRef(false);
+  const speakingTextRef = useRef('');
+  const bargeInTriggeredRef = useRef(false);
   const wakeEnabledRef = useRef(false);
   const langRef = useRef<Lang>(lang);
   const voiceSettingsRef = useRef<VoiceSettings>(voiceSettings);
   const messagesRef = useRef<ChatMessage[]>([]);
-  const finalCaptureRef = useRef('');
+
+  const finalBufferRef = useRef('');
+  const interimBufferRef = useRef('');
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -92,6 +108,21 @@ export function LumixAssistantOverlay({
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, isThinking, interimText]);
 
+  const clearLiveTimers = useCallback(() => {
+    if (silenceTimerRef.current !== null) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    if (dispatchTimerRef.current !== null) {
+      window.clearTimeout(dispatchTimerRef.current);
+      dispatchTimerRef.current = null;
+    }
+    if (liveRestartTimerRef.current !== null) {
+      window.clearTimeout(liveRestartTimerRef.current);
+      liveRestartTimerRef.current = null;
+    }
+  }, []);
+
   const stopWakeListener = useCallback(() => {
     if (wakeRestartTimerRef.current !== null) {
       window.clearTimeout(wakeRestartTimerRef.current);
@@ -111,27 +142,33 @@ export function LumixAssistantOverlay({
     }
   }, []);
 
-  const stopActiveCapture = useCallback(() => {
-    if (activeRecognitionRef.current) {
-      const rec = activeRecognitionRef.current;
-      activeRecognitionRef.current = null;
+  const stopLiveRecognition = useCallback(() => {
+    if (liveRecognitionRef.current) {
+      const rec = liveRecognitionRef.current;
+      liveRecognitionRef.current = null;
+      rec.onend = null;
+      rec.onerror = null;
+      rec.onresult = null;
       try {
-        rec.stop();
+        rec.abort();
       } catch {
-        // Ignore stop errors
+        // Ignore abort errors
       }
     }
     if (mountedRef.current) {
       setIsListening(false);
-      setInterimText('');
     }
+    isListeningRef.current = false;
   }, []);
 
   const startWakeListenerRef = useRef<() => void>(() => {});
-  const startActiveCaptureRef = useRef<() => void>(() => {});
+  const startLiveListeningRef = useRef<(options?: { resetSilence?: boolean }) => void>(() => {});
+  const sendAssistantPromptRef = useRef<(text: string, opts?: { fromVoice?: boolean }) => Promise<void>>(
+    async () => {}
+  );
 
-  const scheduleWakeResume = useCallback((delayMs = 550) => {
-    if (!mountedRef.current || !wakeEnabledRef.current) return;
+  const scheduleWakeResume = useCallback((delayMs = 500) => {
+    if (!mountedRef.current || !wakeEnabledRef.current || liveSessionRef.current) return;
     if (wakeRestartTimerRef.current !== null) {
       window.clearTimeout(wakeRestartTimerRef.current);
     }
@@ -140,6 +177,7 @@ export function LumixAssistantOverlay({
       if (
         mountedRef.current &&
         wakeEnabledRef.current &&
+        !liveSessionRef.current &&
         !isListeningRef.current &&
         !isThinkingRef.current &&
         !isSpeakingRef.current
@@ -149,17 +187,293 @@ export function LumixAssistantOverlay({
     }, delayMs);
   }, []);
 
-  const sendAssistantPrompt = useCallback(
-    async (rawText: string) => {
-      const cleaned = rawText.trim();
-      if (!cleaned) {
-        scheduleWakeResume(400);
+  const endLiveSession = useCallback(
+    (notice: string | null = null, cancelSpeech = true) => {
+      liveSessionRef.current = false;
+      bargeInTriggeredRef.current = false;
+      clearLiveTimers();
+      stopLiveRecognition();
+      finalBufferRef.current = '';
+      interimBufferRef.current = '';
+
+      if (cancelSpeech) {
+        speakingTextRef.current = '';
+        stopSpeech();
+        isSpeakingRef.current = false;
+      }
+
+      if (mountedRef.current) {
+        setIsLiveSession(false);
+        setIsListening(false);
+        setInterimText('');
+        if (notice !== null) {
+          setStatusNotice(notice);
+        }
+      }
+
+      scheduleWakeResume(650);
+    },
+    [clearLiveTimers, scheduleWakeResume, stopLiveRecognition, stopSpeech]
+  );
+
+  const resetSilenceTimer = useCallback(() => {
+    if (silenceTimerRef.current !== null) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    if (!mountedRef.current || !liveSessionRef.current || isThinkingRef.current || isSpeakingRef.current) {
+      return;
+    }
+    silenceTimerRef.current = window.setTimeout(() => {
+      silenceTimerRef.current = null;
+      if (
+        mountedRef.current &&
+        liveSessionRef.current &&
+        !isThinkingRef.current &&
+        !isSpeakingRef.current
+      ) {
+        // If user already spoke something meaningful, send it instead of dropping it
+        const pending = `${finalBufferRef.current} ${interimBufferRef.current}`.trim();
+        if (pending) {
+          finalBufferRef.current = '';
+          interimBufferRef.current = '';
+          if (mountedRef.current) setInterimText('');
+          void sendAssistantPromptRef.current(pending, { fromVoice: true });
+        } else {
+          endLiveSession(I18N[langRef.current].sessionEndedSilence, false);
+        }
+      }
+    }, SILENCE_TIMEOUT_MS);
+  }, [endLiveSession]);
+
+  const flushUtterance = useCallback(() => {
+    if (dispatchTimerRef.current !== null) {
+      window.clearTimeout(dispatchTimerRef.current);
+      dispatchTimerRef.current = null;
+    }
+    const text = `${finalBufferRef.current} ${interimBufferRef.current}`.trim();
+    finalBufferRef.current = '';
+    interimBufferRef.current = '';
+    if (mountedRef.current) {
+      setInterimText('');
+    }
+    if (!text) return;
+
+    if (matchesFarewellPhrase(text)) {
+      endLiveSession(I18N[langRef.current].sessionEndedFarewell, true);
+      return;
+    }
+
+    stopLiveRecognition();
+    void sendAssistantPromptRef.current(text, { fromVoice: true });
+  }, [endLiveSession, stopLiveRecognition]);
+
+  const scheduleDispatch = useCallback(
+    (delayMs: number) => {
+      if (dispatchTimerRef.current !== null) {
+        window.clearTimeout(dispatchTimerRef.current);
+      }
+      dispatchTimerRef.current = window.setTimeout(() => {
+        dispatchTimerRef.current = null;
+        flushUtterance();
+      }, delayMs);
+    },
+    [flushUtterance]
+  );
+
+  const startLiveListening = useCallback(
+    (options?: { resetSilence?: boolean }) => {
+      const Ctor = getSpeechRecognitionCtor();
+      const strings = I18N[langRef.current];
+      if (!Ctor) {
+        setStatusNotice(strings.speechUnsupported);
+        endLiveSession(null, false);
         return;
       }
 
       stopWakeListener();
+      stopLiveRecognition();
+      if (liveRestartTimerRef.current !== null) {
+        window.clearTimeout(liveRestartTimerRef.current);
+        liveRestartTimerRef.current = null;
+      }
+
+      liveSessionRef.current = true;
+      if (mountedRef.current) {
+        setIsLiveSession(true);
+      }
+
+      const recognition = new Ctor();
+      recognition.lang = voiceSettingsRef.current.voiceLang;
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        if (mountedRef.current) {
+          setIsListening(true);
+        }
+        isListeningRef.current = true;
+        if (options?.resetSilence !== false && !isSpeakingRef.current && !isThinkingRef.current) {
+          resetSilenceTimer();
+        }
+      };
+
+      recognition.onresult = (event) => {
+        if (!mountedRef.current || !liveSessionRef.current) return;
+
+        let newFinal = '';
+        let newInterim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i];
+          const piece = res[0]?.transcript?.trim() ?? '';
+          if (!piece) continue;
+          if (res.isFinal) {
+            newFinal += (newFinal ? ' ' : '') + piece;
+          } else {
+            newInterim += (newInterim ? ' ' : '') + piece;
+          }
+        }
+
+        const chunk = `${newFinal} ${newInterim}`.trim();
+        if (!chunk) return;
+
+        // 1. INSTANT FAREWELL DETECTION (never waits for silence timeout!)
+        if (
+          matchesFarewellPhrase(chunk) ||
+          matchesFarewellPhrase(`${finalBufferRef.current} ${chunk}`)
+        ) {
+          endLiveSession(I18N[langRef.current].sessionEndedFarewell, true);
+          return;
+        }
+
+        // 2. BARGE-IN: User interrupts Lumix while it is speaking or loading speech
+        if (isSpeakingRef.current) {
+          const assistantSpoken = speakingTextRef.current;
+          if (isLikelySpeakerEcho(chunk, assistantSpoken)) {
+            return;
+          }
+          // Ignore single ultra-short noises while speaker plays
+          const words = chunk.split(/\s+/).filter(Boolean);
+          if (words.length < 2 && chunk.length < 4) {
+            return;
+          }
+          bargeInTriggeredRef.current = true;
+          speakingTextRef.current = '';
+          isSpeakingRef.current = false;
+          stopSpeech();
+        }
+
+        // 3. Accumulate fresh speech and reset timers
+        if (newFinal) {
+          finalBufferRef.current = `${finalBufferRef.current} ${newFinal}`.trim();
+        }
+        interimBufferRef.current = newInterim;
+        const combined = `${finalBufferRef.current} ${interimBufferRef.current}`.trim();
+
+        setInterimText(combined);
+        resetSilenceTimer();
+
+        if (newFinal) {
+          scheduleDispatch(FINAL_DISPATCH_DEBOUNCE_MS);
+        } else if (newInterim) {
+          scheduleDispatch(INTERIM_DISPATCH_DEBOUNCE_MS);
+        }
+      };
+
+      recognition.onerror = (event) => {
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          endLiveSession(I18N[langRef.current].micPermissionDenied, true);
+          if (mountedRef.current) {
+            setWakeWordEnabled(false);
+          }
+          wakeEnabledRef.current = false;
+          return;
+        }
+        // Ignore benign no-speech / aborted errors; onend handles reconnect or silence timeout
+      };
+
+      recognition.onend = () => {
+        if (liveRecognitionRef.current === recognition) {
+          liveRecognitionRef.current = null;
+        }
+        if (mountedRef.current) {
+          setIsListening(false);
+        }
+        isListeningRef.current = false;
+
+        // Keep mic seamlessly active during a live session (continuous mode on Android Chrome)
+        if (
+          mountedRef.current &&
+          liveSessionRef.current &&
+          !isThinkingRef.current &&
+          !isSpeakingRef.current
+        ) {
+          const pending = `${finalBufferRef.current} ${interimBufferRef.current}`.trim();
+          if (pending && matchesFarewellPhrase(pending)) {
+            endLiveSession(I18N[langRef.current].sessionEndedFarewell, true);
+            return;
+          }
+          if (pending) {
+            flushUtterance();
+            return;
+          }
+          liveRestartTimerRef.current = window.setTimeout(() => {
+            liveRestartTimerRef.current = null;
+            if (mountedRef.current && liveSessionRef.current && !isThinkingRef.current) {
+              startLiveListeningRef.current({ resetSilence: false });
+            }
+          }, 220);
+        }
+      };
+
+      liveRecognitionRef.current = recognition;
+      try {
+        recognition.start();
+      } catch {
+        liveRecognitionRef.current = null;
+        if (mountedRef.current) {
+          setIsListening(false);
+        }
+        isListeningRef.current = false;
+      }
+    },
+    [
+      endLiveSession,
+      flushUtterance,
+      resetSilenceTimer,
+      scheduleDispatch,
+      stopLiveRecognition,
+      stopSpeech,
+      stopWakeListener,
+    ]
+  );
+
+  const sendAssistantPrompt = useCallback(
+    async (rawText: string, opts?: { fromVoice?: boolean }) => {
+      const cleaned = rawText.trim();
+      if (!cleaned) {
+        if (liveSessionRef.current) {
+          startLiveListeningRef.current({ resetSilence: true });
+        } else {
+          scheduleWakeResume(400);
+        }
+        return;
+      }
+
+      // Guard against farewell phrase sent via any voice path
+      if (opts?.fromVoice && matchesFarewellPhrase(cleaned)) {
+        endLiveSession(I18N[langRef.current].sessionEndedFarewell, true);
+        return;
+      }
+
+      const keepLiveAfterReply = Boolean(opts?.fromVoice && liveSessionRef.current);
+
+      stopWakeListener();
+      clearLiveTimers();
       setStatusNotice(null);
       setInterimText('');
+      bargeInTriggeredRef.current = false;
 
       const userMsg: ChatMessage = {
         id: createMessageId(),
@@ -201,10 +515,51 @@ export function LumixAssistantOverlay({
           isThinkingRef.current = false;
         }
 
+        speakingTextRef.current = replyText;
         isSpeakingRef.current = true;
-        await speak(replyText, voiceSettingsRef.current, assistantId);
+
+        const speakResult = await speak(
+          replyText,
+          {
+            ...voiceSettingsRef.current,
+            onPlaybackStart: () => {
+              // Enable real-time barge-in and instant farewell detection while Lumix speaks
+              if (mountedRef.current && keepLiveAfterReply && liveSessionRef.current) {
+                startLiveListeningRef.current({ resetSilence: false });
+              }
+            },
+          },
+          assistantId
+        );
+
+        speakingTextRef.current = '';
         isSpeakingRef.current = false;
+
+        // If user interrupted (barge-in), leave their active capture untouched!
+        if (bargeInTriggeredRef.current) {
+          bargeInTriggeredRef.current = false;
+          return;
+        }
+
+        // Continue listening seamlessly after response finishes (Gemini Live feel)
+        if (
+          speakResult.source !== 'cancelled' &&
+          mountedRef.current &&
+          keepLiveAfterReply &&
+          liveSessionRef.current
+        ) {
+          finalBufferRef.current = '';
+          interimBufferRef.current = '';
+          if (!liveRecognitionRef.current) {
+            startLiveListeningRef.current({ resetSilence: true });
+          } else {
+            resetSilenceTimer();
+          }
+          return;
+        }
       } catch (err) {
+        speakingTextRef.current = '';
+        isSpeakingRef.current = false;
         const msg = err instanceof Error ? err.message : strings.networkError;
         if (mountedRef.current) {
           setMessages((prev) => [
@@ -220,99 +575,36 @@ export function LumixAssistantOverlay({
           setIsThinking(false);
           isThinkingRef.current = false;
         }
-      } finally {
-        scheduleWakeResume(650);
+        if (mountedRef.current && keepLiveAfterReply && liveSessionRef.current) {
+          startLiveListeningRef.current({ resetSilence: true });
+          return;
+        }
+      }
+
+      if (!liveSessionRef.current) {
+        scheduleWakeResume(600);
       }
     },
-    [scheduleWakeResume, speak, stopWakeListener]
+    [
+      clearLiveTimers,
+      endLiveSession,
+      resetSilenceTimer,
+      scheduleWakeResume,
+      speak,
+      stopWakeListener,
+    ]
   );
 
-  const startActiveCapture = useCallback(() => {
-    const Ctor = getSpeechRecognitionCtor();
-    const strings = I18N[langRef.current];
-    if (!Ctor) {
-      setStatusNotice(strings.speechUnsupported);
-      return;
-    }
+  useEffect(() => {
+    startLiveListeningRef.current = startLiveListening;
+  }, [startLiveListening]);
 
-    stopWakeListener();
-    stopSpeech();
-    setStatusNotice(null);
-    setInterimText('');
-    finalCaptureRef.current = '';
-
-    const recognition = new Ctor();
-    recognition.lang = voiceSettingsRef.current.voiceLang;
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    recognition.maxAlternatives = 1;
-
-    recognition.onstart = () => {
-      if (mountedRef.current) {
-        setIsListening(true);
-        isListeningRef.current = true;
-      }
-    };
-
-    recognition.onresult = (event) => {
-      let interim = '';
-      let finalText = finalCaptureRef.current;
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i];
-        const piece = res[0]?.transcript ?? '';
-        if (res.isFinal) {
-          finalText += (finalText ? ' ' : '') + piece.trim();
-        } else {
-          interim += piece;
-        }
-      }
-      finalCaptureRef.current = finalText;
-      if (mountedRef.current) {
-        setInterimText((finalText + ' ' + interim).trim());
-      }
-    };
-
-    recognition.onerror = (event) => {
-      if (mountedRef.current) {
-        setIsListening(false);
-        isListeningRef.current = false;
-        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-          setStatusNotice(strings.micPermissionDenied);
-          setWakeWordEnabled(false);
-          wakeEnabledRef.current = false;
-        } else if (event.error === 'no-speech') {
-          setStatusNotice(strings.noVoiceDetected);
-        }
-      }
-    };
-
-    recognition.onend = () => {
-      activeRecognitionRef.current = null;
-      if (!mountedRef.current) return;
-      setIsListening(false);
-      isListeningRef.current = false;
-      const captured = finalCaptureRef.current.trim();
-      finalCaptureRef.current = '';
-      if (captured) {
-        void sendAssistantPrompt(captured);
-      } else {
-        setInterimText('');
-        scheduleWakeResume(650);
-      }
-    };
-
-    activeRecognitionRef.current = recognition;
-    try {
-      recognition.start();
-    } catch {
-      setIsListening(false);
-      isListeningRef.current = false;
-      setStatusNotice(strings.speechUnsupported);
-    }
-  }, [scheduleWakeResume, sendAssistantPrompt, stopSpeech, stopWakeListener]);
+  useEffect(() => {
+    sendAssistantPromptRef.current = sendAssistantPrompt;
+  }, [sendAssistantPrompt]);
 
   const startWakeListener = useCallback(() => {
-    if (!mountedRef.current || !wakeEnabledRef.current) return;
+    if (!mountedRef.current || !wakeEnabledRef.current || liveSessionRef.current) return;
     if (isListeningRef.current || isThinkingRef.current || isSpeakingRef.current) return;
 
     const Ctor = getSpeechRecognitionCtor();
@@ -335,32 +627,38 @@ export function LumixAssistantOverlay({
     let triggered = false;
 
     recognition.onresult = (event) => {
-      if (triggered || !wakeEnabledRef.current) return;
+      if (triggered || !wakeEnabledRef.current || liveSessionRef.current) return;
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
         const phrase = res[0]?.transcript ?? '';
         if (!matchesWakeWord(phrase)) continue;
 
         const remainder = extractQueryAfterWakeWord(phrase);
-        // Wait for final chunk if user appears to be mid-sentence after wake word
         if (remainder.length > 3 && !res.isFinal) {
           continue;
         }
 
         triggered = true;
         stopWakeListener();
+        liveSessionRef.current = true;
+        if (mountedRef.current) {
+          setIsLiveSession(true);
+          setStatusNotice(null);
+        }
 
         if (remainder.length > 2) {
-          void sendAssistantPrompt(remainder);
+          void sendAssistantPromptRef.current(remainder, { fromVoice: true });
         } else {
           void (async () => {
             const currentSettings = voiceSettingsRef.current;
             const greeting = getVoiceLanguageMeta(currentSettings.voiceLang).wakeGreeting;
+            speakingTextRef.current = greeting;
             isSpeakingRef.current = true;
             await speak(greeting, currentSettings);
+            speakingTextRef.current = '';
             isSpeakingRef.current = false;
-            if (mountedRef.current && wakeEnabledRef.current) {
-              startActiveCaptureRef.current();
+            if (mountedRef.current && liveSessionRef.current) {
+              startLiveListeningRef.current({ resetSilence: true });
             }
           })();
         }
@@ -373,8 +671,8 @@ export function LumixAssistantOverlay({
         if (mountedRef.current) {
           setStatusNotice(I18N[langRef.current].micPermissionDenied);
           setWakeWordEnabled(false);
-          wakeEnabledRef.current = false;
         }
+        wakeEnabledRef.current = false;
         stopWakeListener();
       }
     };
@@ -392,25 +690,28 @@ export function LumixAssistantOverlay({
     } catch {
       wakeRecognitionRef.current = null;
     }
-  }, [scheduleWakeResume, sendAssistantPrompt, speak, stopWakeListener]);
+  }, [scheduleWakeResume, speak, stopWakeListener]);
 
   useEffect(() => {
     startWakeListenerRef.current = startWakeListener;
   }, [startWakeListener]);
 
+  // Start/stop wake-word standby when toggle or voice language changes
   useEffect(() => {
-    startActiveCaptureRef.current = startActiveCapture;
-  }, [startActiveCapture]);
-
-  // Start/stop wake-word listener when toggle or voice language changes
-  useEffect(() => {
-    if (wakeWordEnabled) {
+    if (wakeWordEnabled && !liveSessionRef.current) {
       stopWakeListener();
       startWakeListener();
-    } else {
+    } else if (!wakeWordEnabled) {
       stopWakeListener();
     }
   }, [wakeWordEnabled, lang, voiceSettings.voiceLang, startWakeListener, stopWakeListener]);
+
+  // Restart active live recognition smoothly when voice language changes mid-session
+  useEffect(() => {
+    if (liveSessionRef.current && !isThinkingRef.current) {
+      startLiveListeningRef.current({ resetSilence: true });
+    }
+  }, [voiceSettings.voiceLang]);
 
   // Cleanup everything on unmount
   useEffect(() => {
@@ -424,25 +725,25 @@ export function LumixAssistantOverlay({
 
     return () => {
       mountedRef.current = false;
+      liveSessionRef.current = false;
       window.removeEventListener('keydown', onKeyDown);
+      clearLiveTimers();
       stopWakeListener();
-      stopActiveCapture();
+      stopLiveRecognition();
       stopSpeech();
     };
-  }, [onClose, stopActiveCapture, stopSpeech, stopWakeListener]);
+  }, [clearLiveTimers, onClose, stopLiveRecognition, stopSpeech, stopWakeListener]);
 
   const handleOrbClick = () => {
     if (isThinking) return;
-    if (isSpeaking) {
-      stopSpeech();
-      scheduleWakeResume(450);
+    if (isLiveSession || isListening || isSpeaking) {
+      endLiveSession(null, true);
       return;
     }
-    if (isListening) {
-      stopActiveCapture();
-      return;
-    }
-    startActiveCapture();
+    setStatusNotice(null);
+    finalBufferRef.current = '';
+    interimBufferRef.current = '';
+    startLiveListening({ resetSilence: true });
   };
 
   const handleTextSubmit = (e: FormEvent) => {
@@ -450,23 +751,28 @@ export function LumixAssistantOverlay({
     if (!inputText.trim() || isThinking) return;
     const text = inputText;
     setInputText('');
-    stopActiveCapture();
-    stopSpeech();
-    void sendAssistantPrompt(text);
+    endLiveSession(null, true);
+    void sendAssistantPrompt(text, { fromVoice: false });
   };
 
   const handleReplaySpeech = (msg: ChatMessage) => {
     if ((isSpeaking || isLoadingAudio) && speakingId === msg.id) {
       stopSpeech();
+      speakingTextRef.current = '';
+      isSpeakingRef.current = false;
       scheduleWakeResume(450);
       return;
     }
     stopWakeListener();
     void (async () => {
+      speakingTextRef.current = msg.text;
       isSpeakingRef.current = true;
       await speak(msg.text, voiceSettingsRef.current, msg.id);
+      speakingTextRef.current = '';
       isSpeakingRef.current = false;
-      scheduleWakeResume(500);
+      if (!liveSessionRef.current) {
+        scheduleWakeResume(500);
+      }
     })();
   };
 
@@ -483,7 +789,7 @@ export function LumixAssistantOverlay({
     ? 'thinking'
     : isSpeaking
       ? 'speaking'
-      : isListening
+      : isListening || isLiveSession
         ? 'listening'
         : wakeWordEnabled
           ? 'wake'
@@ -494,11 +800,13 @@ export function LumixAssistantOverlay({
       ? t.stateThinking
       : orbState === 'speaking'
         ? t.stateSpeaking
-        : orbState === 'listening'
-          ? t.stateListening
-          : orbState === 'wake'
-            ? t.stateWake
-            : t.stateIdle;
+        : isLiveSession
+          ? t.stateLiveListening
+          : orbState === 'listening'
+            ? t.stateListening
+            : orbState === 'wake'
+              ? t.stateWake
+              : t.stateIdle;
 
   const hasConversation = messages.length > 0;
 
@@ -509,7 +817,7 @@ export function LumixAssistantOverlay({
       aria-label="Lumix"
       className="lumix-bg-glow fixed inset-0 z-50 flex h-[100dvh] w-full flex-col overflow-hidden"
     >
-      {/* Header (shrink-0): Back/Close, Lumix title, RU/KZ switch */}
+      {/* Header (shrink-0): Back/Close, Lumix title, RU/KZ switch, Settings */}
       <header className="lumix-glass-strong pt-safe shrink-0 border-b">
         <div className="mx-auto flex h-[58px] w-full max-w-3xl items-center justify-between gap-3 px-3 sm:px-6">
           <button
@@ -568,11 +876,14 @@ export function LumixAssistantOverlay({
             <LumixOrb
               state={orbState}
               onClick={handleOrbClick}
-              ariaLabel={isListening ? t.stopMic : t.startMic}
+              ariaLabel={isLiveSession || isListening ? t.stopMic : t.startMic}
               compact={hasConversation}
             />
 
             <p className="mt-5 text-sm font-medium text-slate-200">{stateCaption}</p>
+            <p className="mt-1 max-w-sm text-[11px] leading-snug text-slate-400">
+              {t.liveModeHint}
+            </p>
 
             {/* Wake-word activation toggle */}
             <button
@@ -608,7 +919,7 @@ export function LumixAssistantOverlay({
             </button>
 
             {statusNotice && (
-              <p className="mt-3 max-w-sm rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+              <p className="mt-3 max-w-sm rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 text-xs text-slate-200">
                 {statusNotice}
               </p>
             )}
@@ -626,7 +937,7 @@ export function LumixAssistantOverlay({
                       key={prompt}
                       type="button"
                       onClick={() => {
-                        void sendAssistantPrompt(prompt);
+                        void sendAssistantPrompt(prompt, { fromVoice: false });
                       }}
                       className="lumix-glass min-h-[44px] rounded-2xl px-4 py-2.5 text-left text-xs text-slate-200 transition hover:border-[#8CA6FF]/40 hover:bg-white/[0.08] active:scale-[0.99]"
                     >
@@ -705,7 +1016,7 @@ export function LumixAssistantOverlay({
               {isThinking && (
                 <div className="flex justify-start">
                   <div className="lumix-glass inline-flex items-center gap-2 rounded-3xl px-4 py-3 text-xs text-slate-300">
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#8CA6FF]" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#8CA6FF]" aria-hidden="true" />
                     <span>{t.stateThinking}</span>
                   </div>
                 </div>
@@ -735,15 +1046,15 @@ export function LumixAssistantOverlay({
             type="button"
             onClick={handleOrbClick}
             disabled={isThinking}
-            aria-label={isListening ? t.stopMic : t.startMic}
-            title={isListening ? t.stopMic : t.startMic}
+            aria-label={isLiveSession || isListening ? t.stopMic : t.startMic}
+            title={isLiveSession || isListening ? t.stopMic : t.startMic}
             className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-2xl border transition active:scale-95 disabled:opacity-50 ${
-              isListening
+              isLiveSession || isListening
                 ? 'border-[#8CA6FF] bg-gradient-to-br from-[#5B7CFA] to-[#8B5CF6] text-white shadow-[0_0_20px_rgba(99,130,255,0.5)]'
                 : 'border-white/12 bg-white/[0.06] text-[#A5B8FF] hover:border-[#8CA6FF]/45 hover:bg-white/[0.1]'
             }`}
           >
-            {isListening ? (
+            {isLiveSession || isListening ? (
               <MicOff className="h-5 w-5" aria-hidden="true" />
             ) : (
               <Mic className="h-5 w-5" aria-hidden="true" />

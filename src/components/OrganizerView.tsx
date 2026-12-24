@@ -15,6 +15,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { getDefaultDateTimeLocal, I18N } from '../i18n';
 import {
   getSpeechRecognitionCtor,
+  matchesFarewellPhrase,
   type SpeechRecognitionLike,
   useSpeechSynthesis,
 } from '../hooks/useSpeech';
@@ -73,9 +74,19 @@ export function OrganizerView({
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const finalTranscriptRef = useRef('');
+  const silenceTimerRef = useRef<number | null>(null);
+  const farewellStoppedRef = useRef(false);
+
+  const clearSilenceTimer = useCallback(() => {
+    if (silenceTimerRef.current !== null) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
+      clearSilenceTimer();
       if (recognitionRef.current) {
         try {
           recognitionRef.current.abort();
@@ -86,7 +97,7 @@ export function OrganizerView({
       }
       stopSpeech();
     };
-  }, [stopSpeech]);
+  }, [clearSilenceTimer, stopSpeech]);
 
   const activeCount = useMemo(() => tasks.filter((item) => !item.completed).length, [tasks]);
   const doneCount = useMemo(() => tasks.filter((item) => item.completed).length, [tasks]);
@@ -147,6 +158,7 @@ export function OrganizerView({
   );
 
   const stopVoiceCapture = useCallback(() => {
+    clearSilenceTimer();
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -155,7 +167,7 @@ export function OrganizerView({
       }
     }
     setIsListening(false);
-  }, []);
+  }, [clearSilenceTimer]);
 
   const toggleVoiceCapture = useCallback(() => {
     if (isListening) {
@@ -170,9 +182,11 @@ export function OrganizerView({
     }
 
     stopSpeech();
+    clearSilenceTimer();
     setFeedback(null);
     setInterimTranscript('');
     finalTranscriptRef.current = '';
+    farewellStoppedRef.current = false;
 
     const recognition = new Ctor();
     recognition.lang = voiceSettings.voiceLang;
@@ -180,11 +194,27 @@ export function OrganizerView({
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
 
+    const resetTimer = () => {
+      clearSilenceTimer();
+      silenceTimerRef.current = window.setTimeout(() => {
+        silenceTimerRef.current = null;
+        if (recognitionRef.current) {
+          try {
+            recognitionRef.current.stop();
+          } catch {
+            // Ignore stop errors
+          }
+        }
+      }, 2600);
+    };
+
     recognition.onstart = () => {
       setIsListening(true);
+      resetTimer();
     };
 
     recognition.onresult = (event) => {
+      resetTimer();
       let interim = '';
       let finalText = finalTranscriptRef.current;
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -196,12 +226,31 @@ export function OrganizerView({
           interim += piece;
         }
       }
+
+      const combined = `${finalText} ${interim}`.trim();
+      if (matchesFarewellPhrase(combined)) {
+        farewellStoppedRef.current = true;
+        finalTranscriptRef.current = '';
+        clearSilenceTimer();
+        setInterimTranscript('');
+        setIsListening(false);
+        setFeedback({ type: 'info', text: t.sessionEndedFarewell });
+        try {
+          recognition.abort();
+        } catch {
+          // Ignore abort errors
+        }
+        return;
+      }
+
       finalTranscriptRef.current = finalText;
-      setInterimTranscript((finalText + ' ' + interim).trim());
+      setInterimTranscript(combined);
     };
 
     recognition.onerror = (event) => {
+      clearSilenceTimer();
       setIsListening(false);
+      if (farewellStoppedRef.current) return;
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         setFeedback({ type: 'error', text: t.micPermissionDenied });
       } else if (event.error === 'no-speech') {
@@ -212,8 +261,13 @@ export function OrganizerView({
     };
 
     recognition.onend = () => {
+      clearSilenceTimer();
       setIsListening(false);
       recognitionRef.current = null;
+      if (farewellStoppedRef.current) {
+        farewellStoppedRef.current = false;
+        return;
+      }
       const captured = finalTranscriptRef.current.trim();
       if (captured) {
         void processVoiceCommand(captured);
@@ -224,10 +278,11 @@ export function OrganizerView({
     try {
       recognition.start();
     } catch {
+      clearSilenceTimer();
       setIsListening(false);
       setFeedback({ type: 'error', text: t.speechUnsupported });
     }
-  }, [isListening, processVoiceCommand, stopSpeech, stopVoiceCapture, t, voiceSettings.voiceLang]);
+  }, [clearSilenceTimer, isListening, processVoiceCommand, stopSpeech, stopVoiceCapture, t, voiceSettings.voiceLang]);
 
   const handleManualSubmit = (e: FormEvent) => {
     e.preventDefault();

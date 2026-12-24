@@ -90,8 +90,12 @@ export interface Translations {
   stateIdle: string;
   stateWake: string;
   stateListening: string;
+  stateLiveListening: string;
   stateThinking: string;
   stateSpeaking: string;
+  liveModeHint: string;
+  sessionEndedFarewell: string;
+  sessionEndedSilence: string;
   assistantEmptyTitle: string;
   assistantEmptyHint: string;
   assistantSuggestions: string[];
@@ -186,11 +190,15 @@ const RU: Translations = {
   wakeWordToggleHint: 'Работает, пока вкладка открыта',
   wakeWordGreeting: 'Да, чем могу помочь?',
   wakeWordUnsupported: 'Распознавание речи не поддерживается в этом браузере',
-  stateIdle: 'Нажмите на сферу или задайте вопрос',
+  stateIdle: 'Нажмите на сферу для живого диалога',
   stateWake: 'Жду слово «Люмикс»...',
   stateListening: 'Слушаю вас...',
+  stateLiveListening: 'Живой диалог · слушаю вас...',
   stateThinking: 'Думаю...',
-  stateSpeaking: 'Говорю...',
+  stateSpeaking: 'Говорю — можно перебить...',
+  liveModeHint: 'Скажите «всё, давай», «всё, спасибо» или «до свидания», чтобы остановить',
+  sessionEndedFarewell: 'Диалог завершён — микрофон отключён.',
+  sessionEndedSilence: 'Тишина — микрофон автоматически выключен.',
   assistantEmptyTitle: 'Чем могу помочь?',
   assistantEmptyHint: 'Живой диалог без сохранения задач. Спросите о чём угодно голосом или текстом.',
   assistantSuggestions: [
@@ -288,11 +296,15 @@ const KZ: Translations = {
   wakeWordToggleHint: 'Қойынды ашық тұрғанда жұмыс істейді',
   wakeWordGreeting: 'Иә, немен көмектесе аламын?',
   wakeWordUnsupported: 'Бұл браузерде дауысты тану қолжетімсіз',
-  stateIdle: 'Сфераны басыңыз немесе сұрақ қойыңыз',
+  stateIdle: 'Тірі сұхбат үшін сфераны басыңыз',
   stateWake: '«Люмикс» сөзін күтіп тұрмын...',
   stateListening: 'Сізді тыңдап тұрмын...',
+  stateLiveListening: 'Тірі сұхбат · тыңдап тұрмын...',
   stateThinking: 'Ойланудамын...',
-  stateSpeaking: 'Сөйлеп тұрмын...',
+  stateSpeaking: 'Сөйлеп тұрмын — бөлуге болады...',
+  liveModeHint: 'Тоқтату үшін «жақсы», «сау бол» немесе «рахмет» деңіз',
+  sessionEndedFarewell: 'Сұхбат аяқталды — микрофон өшірілді.',
+  sessionEndedSilence: 'Үнсіздік — микрофон автоматты түрде өшірілді.',
   assistantEmptyTitle: 'Немен көмектесе аламын?',
   assistantEmptyHint: 'Тапсырма сақтамайтын таза сұхбат. Дауыспен немесе жазбаша кез келген сұрақ қойыңыз.',
   assistantSuggestions: [

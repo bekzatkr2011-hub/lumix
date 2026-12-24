@@ -85,6 +85,66 @@ export function extractQueryAfterWakeWord(transcript: string): string {
   return '';
 }
 
+function normalizeSpeechText(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const FAREWELL_PHRASES_RU = [
+  'все давай',
+  'все спасибо',
+  'до свидания',
+  'досвидания',
+];
+
+const FAREWELL_PHRASES_KZ = [
+  'жақсы',
+  'жаксы',
+  'сау бол',
+  'саубол',
+  'рахмет',
+  'рақмет',
+  'рахмат',
+];
+
+const ALL_FAREWELL_PHRASES = [...FAREWELL_PHRASES_RU, ...FAREWELL_PHRASES_KZ];
+
+function containsWordPhrase(normalizedText: string, phrase: string): boolean {
+  const paddedText = ` ${normalizedText} `;
+  return paddedText.includes(` ${phrase} `);
+}
+
+export function matchesFarewellPhrase(transcript: string): boolean {
+  const normalized = normalizeSpeechText(transcript);
+  if (!normalized) return false;
+  return ALL_FAREWELL_PHRASES.some((phrase) => containsWordPhrase(normalized, phrase));
+}
+
+export function isLikelySpeakerEcho(candidate: string, assistantText: string): boolean {
+  const normCandidate = normalizeSpeechText(candidate);
+  const normAssistant = normalizeSpeechText(assistantText);
+  if (!normCandidate || !normAssistant) return false;
+
+  const candidateWords = normCandidate.split(' ').filter((w) => w.length >= 2);
+  if (candidateWords.length === 0) return true;
+
+  if (normAssistant.includes(normCandidate)) {
+    return true;
+  }
+
+  let matched = 0;
+  for (const word of candidateWords) {
+    if (containsWordPhrase(normAssistant, word)) {
+      matched += 1;
+    }
+  }
+  return matched / candidateWords.length >= 0.6;
+}
+
 export function getVoicesForLanguage(
   voices: SpeechSynthesisVoice[],
   voiceLang: VoiceLangCode
@@ -157,6 +217,7 @@ export interface SpeakOptions {
   voiceLang: VoiceLangCode;
   voiceURI?: string;
   volume?: number;
+  onPlaybackStart?: () => void;
 }
 
 export interface SpeakResult {
@@ -284,6 +345,9 @@ export function useSpeechSynthesis() {
             setIsSpeaking(true);
             setSpeakingId(id ?? null);
           }
+          if (seq === requestSeqRef.current && 'onPlaybackStart' in options && options.onPlaybackStart) {
+            options.onPlaybackStart();
+          }
         };
         utterance.onend = () => finish('fallback');
         utterance.onerror = () => finish('fallback');
@@ -363,6 +427,9 @@ export function useSpeechSynthesis() {
               setIsLoadingAudio(false);
               setIsSpeaking(true);
               setSpeakingId(id ?? null);
+            }
+            if ('onPlaybackStart' in options && options.onPlaybackStart) {
+              options.onPlaybackStart();
             }
 
             return await new Promise<SpeakResult>((resolve) => {
